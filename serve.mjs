@@ -540,7 +540,7 @@ const CLAUDE_MODELS = [
 ];
 const MODEL_CACHE = {
   agy: { at: 0, list: [], pending: null },
-  zcode: { at: 0, list: [], pending: null },
+  zcode: { at: 0, list: [], defaultModel: '', pending: null },
 };
 
 // 把 agy models 输出的变体（如 gemini-4-neon-high / medium / low）按基础模型合并成一组，
@@ -621,9 +621,73 @@ function formatZcodeModels(available) {
     });
 }
 
+function findNewestFile(dir, targetName) {
+  let best = '';
+  let bestTime = -1;
+  const walk = (d, depth) => {
+    if (depth > 6) return;
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p, depth + 1);
+      else if (e.isFile() && e.name === targetName) {
+        try {
+          const mt = fs.statSync(p).mtimeMs;
+          if (mt > bestTime) { bestTime = mt; best = p; }
+        } catch { /* 忽略 */ }
+      }
+    }
+  };
+  walk(dir, 0);
+  return best;
+}
+
+function resolveZcodeRuntimeEnv(file, baseEnv) {
+  const out = { ...baseEnv };
+  const home = os.homedir();
+  const cands = [];
+  if (out.ZCODE_DATA_BASE_DIR) cands.push(out.ZCODE_DATA_BASE_DIR);
+  const homeSetting = readJson(path.join(home, '.zcode', 'v2', 'setting.json'));
+  if (typeof homeSetting?.dataBaseDir === 'string' && homeSetting.dataBaseDir.trim()) cands.push(homeSetting.dataBaseDir.trim());
+  cands.push(home);
+  if (process.platform === 'win32') {
+    for (const drv of ['C:\\', 'D:\\', 'E:\\', 'F:\\']) cands.push(drv);
+  }
+  let baseDir = out.ZCODE_DATA_BASE_DIR || '';
+  if (!baseDir) {
+    for (const c of cands) {
+      if (fs.existsSync(path.join(c, '.zcode', 'v2', 'provider_config.json'))) { baseDir = c; break; }
+    }
+    if (!baseDir) {
+      for (const c of cands) {
+        if (fs.existsSync(path.join(c, '.zcode', 'v2', 'runtime', 'provider'))) { baseDir = c; break; }
+      }
+    }
+  }
+  if (baseDir && !out.ZCODE_DATA_BASE_DIR) out.ZCODE_DATA_BASE_DIR = baseDir;
+  const v2Dir = baseDir ? path.join(baseDir, '.zcode', 'v2') : path.join(home, '.zcode', 'v2');
+  const personal = path.join(v2Dir, 'provider_config.json');
+  if (!out.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE && fs.existsSync(personal)) {
+    out.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = personal;
+  }
+  const bundled = path.resolve(path.dirname(file), '..', 'config', 'provider', 'zcode-builtin.json');
+  if (!out.ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE && fs.existsSync(bundled)) {
+    out.ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE = bundled;
+  }
+  if (!out.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE) {
+    const active = findNewestFile(path.join(v2Dir, 'runtime', 'provider'), 'zcode-builtin.json')
+      || findNewestFile(path.join(home, '.zcode', 'v2', 'runtime', 'provider'), 'zcode-builtin.json')
+      || (fs.existsSync(bundled) ? bundled : '');
+    if (active) out.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = active;
+  }
+  return out;
+}
+
 function spawnZcodeAppServer(file, cwd, env) {
-  if (/\.cjs$/i.test(file)) return spawn(process.execPath, [file, 'app-server'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  return spawnCli(file, ['app-server'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const zenv = resolveZcodeRuntimeEnv(file, env);
+  if (/\.cjs$/i.test(file)) return spawn(process.execPath, [file, 'app-server'], { cwd, env: zenv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  return spawnCli(file, ['app-server'], { cwd, env: zenv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 }
 
 function cleanAgentEnv() {
@@ -656,26 +720,27 @@ function handleZcodeClientRequest(child, msg) {
 function listZcodeModels() {
   const now = Date.now();
   if (MODEL_CACHE.zcode.list.length && now - MODEL_CACHE.zcode.at < 10 * 60 * 1000) {
-    return Promise.resolve(MODEL_CACHE.zcode.list);
+    return Promise.resolve({ list: MODEL_CACHE.zcode.list, defaultModel: MODEL_CACHE.zcode.defaultModel });
   }
   if (MODEL_CACHE.zcode.pending) return MODEL_CACHE.zcode.pending;
   const file = resolveCli('zcode');
-  if (!file) return Promise.resolve([]);
+  if (!file) return Promise.resolve({ list: [], defaultModel: '' });
   const env = cleanAgentEnv();
   const cwd = fs.existsSync(ROOT) ? ROOT : HERE;
   const p = new Promise((resolve) => {
     const child = spawnZcodeAppServer(file, cwd, env);
     let nextId = 1;
+    let stderr = '';
     const pending = new Map();
     let settled = false;
-    const done = (list) => {
+    const done = (res) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       killTree(child.pid).catch(() => {});
-      resolve(list);
+      resolve(res);
     };
-    const timer = setTimeout(() => done(MODEL_CACHE.zcode.list), 20000);
+    const timer = setTimeout(() => done({ list: MODEL_CACHE.zcode.list, defaultModel: MODEL_CACHE.zcode.defaultModel }), 20000);
     const call = (method, params) => {
       const id = nextId++;
       return new Promise((res, rej) => {
@@ -683,8 +748,12 @@ function listZcodeModels() {
         try { child.stdin.write(JSON.stringify({ id, method, params }) + '\n'); } catch (e) { rej(e); }
       });
     };
-    child.on('error', () => done(MODEL_CACHE.zcode.list));
-    child.on('close', () => done(MODEL_CACHE.zcode.list));
+    child.stderr.on('data', (b) => { stderr = (stderr + b).slice(-1000); });
+    child.on('error', () => done({ list: MODEL_CACHE.zcode.list, defaultModel: MODEL_CACHE.zcode.defaultModel }));
+    child.on('close', () => {
+      if (!settled && stderr.trim()) console.error(new Date().toISOString(), 'zcode models：', stderr.trim());
+      done({ list: MODEL_CACHE.zcode.list, defaultModel: MODEL_CACHE.zcode.defaultModel });
+    });
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
       let msg;
       try { msg = JSON.parse(line); } catch { return; }
@@ -703,11 +772,14 @@ function listZcodeModels() {
       toolAllowlist: [],
     }).then(async (created) => {
       const list = formatZcodeModels(created?.settings?.model?.available);
-      if (list.length) MODEL_CACHE.zcode = { at: Date.now(), list, pending: null };
+      const dm = created?.session?.model?.providerId && created?.session?.model?.modelId
+        ? `${created.session.model.providerId}/${created.session.model.modelId}`
+        : '';
+      if (list.length) MODEL_CACHE.zcode = { at: Date.now(), list, defaultModel: dm, pending: null };
       const sid = created?.session?.sessionId;
       if (sid) await call('session/close', { sessionId: sid }).catch(() => {});
-      done(list.length ? list : MODEL_CACHE.zcode.list);
-    }).catch(() => done(MODEL_CACHE.zcode.list));
+      done(list.length ? { list, defaultModel: dm } : { list: MODEL_CACHE.zcode.list, defaultModel: MODEL_CACHE.zcode.defaultModel });
+    }).catch(() => done({ list: MODEL_CACHE.zcode.list, defaultModel: MODEL_CACHE.zcode.defaultModel }));
   }).finally(() => { MODEL_CACHE.zcode.pending = null; });
   MODEL_CACHE.zcode.pending = p;
   return p;
@@ -717,14 +789,18 @@ async function getSettings(res, cachedOnly = false) {
   const agent = agentName();
   const s = settings();
   const defaultEffort = agent === 'zcode' ? ZCODE_EFFORT : agent === 'agy' ? AGY_EFFORT : CLAUDE_EFFORT;
-  const models = agent === 'zcode'
-    ? (cachedOnly ? MODEL_CACHE.zcode.list : await listZcodeModels())
-    : agent === 'agy'
-      ? (cachedOnly ? MODEL_CACHE.agy.list : await listAgyModels())
-      : CLAUDE_MODELS;
+  let models = CLAUDE_MODELS;
+  let defaultModel = '';
+  if (agent === 'zcode') {
+    const z = cachedOnly ? { list: MODEL_CACHE.zcode.list, defaultModel: MODEL_CACHE.zcode.defaultModel } : await listZcodeModels();
+    models = z.list;
+    defaultModel = z.defaultModel || '';
+  } else if (agent === 'agy') {
+    models = cachedOnly ? MODEL_CACHE.agy.list : await listAgyModels();
+  }
   const model = String(process.env.VIBE_LEARNING_MODEL || s.model || '').trim();
   const effort = String(process.env.VIBE_LEARNING_EFFORT || s.effort || defaultEffort).trim();
-  return json(res, 200, { agent, model, effort, defaultEffort, models, efforts: EFFORTS });
+  return json(res, 200, { agent, model, defaultModel, effort, defaultEffort, models, efforts: EFFORTS });
 }
 
 async function putSettings(req, res) {
@@ -959,7 +1035,10 @@ function startZcode(file, { prompt, cwd, tools, onDelta = () => {}, onStatus = (
     st.sid = created?.session?.sessionId;
     const avail = created?.settings?.model?.available;
     const formatted = formatZcodeModels(avail);
-    if (formatted.length) MODEL_CACHE.zcode = { at: Date.now(), list: formatted, pending: null };
+    const dm = created?.session?.model?.providerId && created?.session?.model?.modelId
+      ? `${created.session.model.providerId}/${created.session.model.modelId}`
+      : '';
+    if (formatted.length) MODEL_CACHE.zcode = { at: Date.now(), list: formatted, defaultModel: dm, pending: null };
     const activeRef = wantRef || created?.session?.model;
     let modelSelection;
     if (activeRef?.providerId && activeRef?.modelId) {
@@ -1161,6 +1240,16 @@ function errorCode(msg) {
   return 'upstream_error';
 }
 
+function decodeJsonBody(buf) {
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    text = new TextDecoder('gb18030').decode(buf);
+  }
+  return JSON.parse(text);
+}
+
 // ---------- 小工具 ----------
 function readBody(req, res) {
   return new Promise((resolve) => {
@@ -1176,7 +1265,7 @@ function readBody(req, res) {
     });
     req.on('end', () => {
       if (size > MAX_BODY) return;
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch {
+      try { resolve(decodeJsonBody(Buffer.concat(chunks))); } catch {
         json(res, 400, { error: 'json' });
         resolve(undefined);
       }

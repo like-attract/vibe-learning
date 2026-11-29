@@ -2359,7 +2359,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function updateEffortSelect(preferred) {
     if (!aiCfg) return;
     const ms = arr(aiCfg.models);
-    const cur = ms.find((m) => m.id === $('cfg-model').value);
+    const cur = ms.find((m) => m.id === ($('cfg-model').value || aiCfg.defaultModel || ''));
     const es = cur
       ? arr(cur.efforts)
       : (arr(aiCfg.efforts).length ? aiCfg.efforts : ['low', 'medium', 'high', 'xhigh']);
@@ -2376,7 +2376,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const ms = arr(cfg.models).slice();
     const { groupId, effortFromModel } = findModelGroup(cfg, cfg.model || '');
     if (groupId && !ms.some((m) => m.id === groupId)) ms.unshift({ id: groupId, name: groupId, efforts: cfg.efforts || [] });
-    $('cfg-model').innerHTML = '<option value="">默认模型</option>' + ms.map((m) => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('');
+    const defItem = cfg.defaultModel ? ms.find((m) => m.id === cfg.defaultModel) : null;
+    const defLabel = cfg.defaultModel ? '默认模型：' + (defItem ? defItem.name : cfg.defaultModel) : '默认模型';
+    $('cfg-model').innerHTML = '<option value="">' + esc(defLabel) + '</option>' + ms.map((m) => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('');
     $('cfg-model').value = groupId;
     updateEffortSelect(effortFromModel || cfg.effort || cfg.defaultEffort || 'medium');
     $('ai-ctl').hidden = false;

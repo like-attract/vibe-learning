@@ -21,20 +21,22 @@ description: 打开 Vibe Learning：一个在本机网页里学东西的小程�
 
 ## 我想学 X
 
-先照「打开」把服务开起来，等 `curl.exe -s --noproxy '*' http://127.0.0.1:4178/__vl`（Mac/Bash 用 `curl`）有回应，再替他开一个项目（`<他的原话>` 照原样放进 JSON）：
+先照「打开」把服务开起来，等 `curl -s --noproxy '*' http://127.0.0.1:4178/__vl`（Windows PowerShell 用 `curl.exe`）有回应，再替他开一个项目（`<他的原话>` 照原样放进 JSON）：
+
+Mac / Git Bash（确保 UTF-8 发送中文，不要在 Windows cmd/PowerShell 里直接用 `curl -d` 传中文）：
 
 ```
-curl -s --noproxy '*' -X POST -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:4178' -d '{"q":"<他的原话>"}' http://127.0.0.1:4178/api/new
+node -e 'fetch("http://127.0.0.1:4178/api/new",{method:"POST",headers:{"Content-Type":"application/json; charset=utf-8","Origin":"http://127.0.0.1:4178"},body:JSON.stringify({q:process.argv[1]})}).then(r=>r.text()).then(console.log)' "<他的原话>"
 ```
 
-拿到 `slug` 后在浏览器里打开 `http://127.0.0.1:4178/<slug>/?ask=<他的原话，URL 编码>`（Mac：`open "<地址>"`；Windows：`Start-Process "<地址>"` 或 `rundll32 url.dll,FileProtocolHandler "<地址>"`），页面会自己开始回答这句话。告诉他回答在浏览器里。
-
-Windows 的 PowerShell 里，JSON 写进一个变量再传，引号不容易出错：
+Windows PowerShell：
 
 ```
 $body = @{ q = '<他的原话>' } | ConvertTo-Json -Compress
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:4178/api/new -ContentType 'application/json; charset=utf-8' -Headers @{ Origin = 'http://127.0.0.1:4178' } -Body ([Text.Encoding]::UTF8.GetBytes($body))
 ```
+
+拿到 `slug` 后在浏览器里打开 `http://127.0.0.1:4178/<slug>/?ask=<他的原话，URL 编码>`（Mac：`open "<地址>"`；Windows：`Start-Process "<地址>"` 或 `rundll32 url.dll,FileProtocolHandler "<地址>"`），页面会自己开始回答这句话。告诉他回答在浏览器里。
 
 ## 怎么用（讲给他听）
 
