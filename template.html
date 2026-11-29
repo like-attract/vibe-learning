@@ -1,6 +1,15 @@
 <title>__TITLE__</title>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+try {
+  var _vlT = localStorage.getItem('vl-theme');
+  if (_vlT === 'light' || _vlT === 'dark') {
+    document.documentElement.dataset.theme = _vlT;
+    document.documentElement.style.colorScheme = _vlT;
+  }
+} catch {}
+</script>
 <link rel="stylesheet" href="/_vendor/katex/katex.min.css">
 <style>
 /* 学习页：一问一答。学习者问，AI 答，每个回答配一张图。别的都不要。 */
@@ -36,8 +45,10 @@
   /* 窗口比 1440 宽时，问答区按窗口宽度等比放大，最多 1.3 倍：排版和 1440 时一模一样，字和图跟着变大 */
   --z: clamp(1, 100vw / 1440px, 1.3);
 }
+:root[data-theme="light"] { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --paper: #0F141A; --sheet: #161C24; --ink: #E3E8EE; --ink-2: #A8B2BE; --ink-3: #737E8A; --rule: #27303B;
     --accent: #8D9CFF; --accent-ink: #0F141A; --accent-soft: #222A4D;
     --marker: #D8B43F; --marker-ink: #171200; --sel: rgba(141, 156, 255, .32);
@@ -46,6 +57,16 @@
     --r-contains: #8D9CFF; --r-isa: #B9A4F5; --r-needs: #5CC3D1; --r-causes: #F0A35E; --r-contrast: #F2867C; --r-extends: #5BC693; --r-example: #9AA4B0;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 28px rgba(0, 0, 0, .35);
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0F141A; --sheet: #161C24; --ink: #E3E8EE; --ink-2: #A8B2BE; --ink-3: #737E8A; --rule: #27303B;
+  --accent: #8D9CFF; --accent-ink: #0F141A; --accent-soft: #222A4D;
+  --marker: #D8B43F; --marker-ink: #171200; --sel: rgba(141, 156, 255, .32);
+  --ok: #5BC693; --ok-soft: #163126;
+  --code-bg: #1C242E;
+  --r-contains: #8D9CFF; --r-isa: #B9A4F5; --r-needs: #5CC3D1; --r-causes: #F0A35E; --r-contrast: #F2867C; --r-extends: #5BC693; --r-example: #9AA4B0;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 28px rgba(0, 0, 0, .35);
 }
 /* 页的颜色：学习者给重点备注页标的色。--tc 是很淡的底色，--te 是同色深一点，用在细线和圆点上。黄色留给标记，不在这里。
    颜色都是平的，不用渐变：备注页顶上引用那段放进一个圆角色块；侧栏卡片、地图里那一页的块整块上色；页面背景不动 */
@@ -67,7 +88,8 @@
 [data-tag="magenta"] { --tc: #FBECFC; --te: #AB4ABA; }
 [data-tag="gray"] { --tc: #F0F0F3; --te: #8B8D98; }
 [data-tag="slate"] { --tc: #E8EEF3; --te: #5E7184; }
-@media (prefers-color-scheme: dark) { [data-tag] { --tc: color-mix(in srgb, var(--te) 18%, var(--sheet)); } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) [data-tag] { --tc: color-mix(in srgb, var(--te) 18%, var(--sheet)); } }
+:root[data-theme="dark"] [data-tag] { --tc: color-mix(in srgb, var(--te) 18%, var(--sheet)); }
 html { height: 100%; box-sizing: border-box; }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -267,11 +289,19 @@ tspan.cm.on { fill: var(--accent); }
 
 /* ---------- 地图：一页一块，从左往右长 ---------- */
 .mapview { position: absolute; inset: 0; z-index: 40; background: var(--paper); display: flex; flex-direction: column; }
-.map-head { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--rule); background: var(--sheet); }
-.map-head b { flex: 1; }
+.map-head { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--rule); background: var(--sheet); flex-wrap: wrap; }
+.map-head b { flex: 1; min-width: 60px; }
+.map-zoom { display: inline-flex; align-items: center; gap: 6px; }
+.map-pct { min-width: 44px; text-align: center; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .map-scroll { flex: 1; min-height: 0; overflow: auto; padding: 28px 32px 40px; }
 .map-scroll.panning, .map-scroll.panning * { cursor: grabbing; user-select: none; }
-.mm { position: relative; }
+.mm-wrap { position: relative; }
+.mm { position: relative; transform-origin: 0 0; }
+.share-box { display: flex; flex-direction: column; gap: 14px; }
+.share-card { border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; background: var(--paper); display: flex; flex-direction: column; gap: 8px; }
+.share-card b { font-size: 14px; }
+.share-card .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.share-url { flex: 1; min-width: 200px; padding: 6px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); color: var(--ink); font: 12.5px/1.4 var(--f-mono); }
 .mm svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .mm path { fill: none; stroke: color-mix(in srgb, var(--ink-3) 60%, var(--paper)); stroke-width: 1.4; }
 /* 一页一块：顶上一行是这一页从哪来（备注页是选中的那段，开头那页是主题名），下面按先后一行一个问题 */
@@ -563,6 +593,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       <select class="btn sm ai-sel" id="cfg-model" aria-label="模型"></select>
       <select class="btn sm ai-sel" id="cfg-effort" aria-label="思考力度"></select>
     </div>
+    <button type="button" class="btn sm" id="btn-theme" title="切换暗色 / 亮色 / 跟随系统主题"></button>
+    <button type="button" class="btn" id="btn-share" title="导出离线静态页或生成分享链接">分享</button>
     <button type="button" class="btn" id="btn-map" title="所有页和问题画成一张地图">地图</button>
   </header>
 
@@ -579,7 +611,20 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
         <p class="hint" id="ask-status"></p>
       </div></div>
     </form>
-    <div class="mapview" id="mapview" hidden><div class="map-head"><b>地图</b><button type="button" class="btn sm" id="map-close">关闭</button></div><div class="map-scroll" id="map-scroll"></div></div>
+    <div class="mapview" id="mapview" hidden>
+      <div class="map-head">
+        <b>地图</b>
+        <div class="map-zoom" role="group" aria-label="地图缩放">
+          <button type="button" class="btn sm" id="map-zoom-out" title="缩小">−</button>
+          <button type="button" class="btn sm" id="map-zoom-100" title="恢复 100% 原始大小">100%</button>
+          <button type="button" class="btn sm" id="map-zoom-in" title="放大">+</button>
+          <button type="button" class="btn sm" id="map-zoom-fit" title="适应窗口大小">适应</button>
+          <span class="map-pct" id="map-pct">125%</span>
+        </div>
+        <button type="button" class="btn sm" id="map-close">关闭</button>
+      </div>
+      <div class="map-scroll" id="map-scroll"></div>
+    </div>
   </section>
 </div>
 <div class="selbar" id="selbar" role="toolbar" aria-label="选中的这段" hidden></div>
@@ -1189,7 +1234,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       const on = !!b.kept;
       return h.replace(/^<figure class="view-fig/, '<figure class="view-fig keepable').replace(/<\/figure>$/, '<button type="button" class="ico keep' + (on ? ' on' : '') + '" data-keep="' + esc(qa.id) + '" data-i="' + i + '" aria-label="' + (on ? '已收进思维模型' : '收进思维模型') + '" data-tip="' + (on ? '已收进思维模型' : '收进思维模型') + '">' + iconKeep(on) + '</button></figure>');
     }).join('');
-    const rt = inRetell ? '' : '<button type="button" class="ico rt' + (retellsOf(qa.id).length ? ' on' : '') + '" data-retell="' + esc(qa.id) + '" aria-label="复述" data-tip="复述">' + ICON_RETELL + '</button>';
+    const rt = inRetell || window.__VL_SHARE ? '' : '<button type="button" class="ico rt' + (retellsOf(qa.id).length ? ' on' : '') + '" data-retell="' + esc(qa.id) + '" aria-label="复述" data-tip="复述">' + ICON_RETELL + '</button>';
     // 课程里：预先放好的笔记带 lesson；学习者在笔记某一块旁边问的（near），接在那一块后面，往里缩一点
     const cls = isLesson(qa) ? ' lesson' : !qa.thread && qa.near && COURSE() ? ' asked' : '';
     return '<article class="qa' + cls + '" id="qa-' + esc(qa.id) + '" data-qa="' + esc(qa.id) + '"><div class="q">' + esc(qa.q) + '</div>' +
@@ -1670,13 +1715,41 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       return Math.max(top + HH + qs.length * RH, cursor - GY);
     };
     const height = block('', 0, 0);
+    mapBase = { width, height };
     $('map-scroll').innerHTML = S.qas.length
-      ? '<div class="mm" style="width:' + width + 'px;height:' + height + 'px"><svg width="' + width + '" height="' + height + '" aria-hidden="true">' + paths + '</svg>' + html + '</div>'
+      ? '<div class="mm-wrap" id="mm-wrap" style="width:' + width + 'px;height:' + height + 'px"><div class="mm" id="mm" style="width:' + width + 'px;height:' + height + 'px"><svg width="' + width + '" height="' + height + '" aria-hidden="true">' + paths + '</svg>' + html + '</div></div>'
       : '<p class="hint">还没有问题。</p>';
     $('mapview').hidden = false;
+    applyMapZoom(mapScale, { save: false, keepCenter: false });
     renderBack();
     const cur = $('map-scroll').querySelector('.mblock.cur');
     if (cur) cur.scrollIntoView({ block: 'center', inline: 'center' });
+  }
+  let mapBase = { width: 0, height: 0 };
+  let mapScale = (() => {
+    try { const v = Number(localStorage.getItem('vl-map-zoom')); return Number.isFinite(v) && v >= 0.4 && v <= 2.5 ? v : 1.25; } catch { return 1.25; }
+  })();
+  function applyMapZoom(next, opts) {
+    opts = opts || {};
+    const s = Math.round(Math.min(2.5, Math.max(0.4, next)) * 100) / 100;
+    const prev = mapScale;
+    mapScale = s;
+    if (opts.save !== false) { try { localStorage.setItem('vl-map-zoom', String(s)); } catch {} }
+    const pct = $('map-pct');
+    if (pct) pct.textContent = Math.round(s * 100) + '%';
+    const b100 = $('map-zoom-100');
+    if (b100) b100.classList.toggle('on', Math.abs(s - 1) < 0.01);
+    const wrap = $('mm-wrap'), mm = $('mm'), sc = $('map-scroll');
+    if (!wrap || !mm || !sc || !mapBase.width) return;
+    const cx = (sc.scrollLeft + sc.clientWidth / 2) / prev;
+    const cy = (sc.scrollTop + sc.clientHeight / 2) / prev;
+    wrap.style.width = Math.ceil(mapBase.width * s) + 'px';
+    wrap.style.height = Math.ceil(mapBase.height * s) + 'px';
+    mm.style.transform = 'scale(' + s + ')';
+    if (opts.keepCenter !== false) {
+      sc.scrollLeft = Math.max(0, cx * s - sc.clientWidth / 2);
+      sc.scrollTop = Math.max(0, cy * s - sc.clientHeight / 2);
+    }
   }
   const closeMap = () => { $('mapview').hidden = true; renderBack(); };
   // 标颜色：一排色块弹在小圆圈下面（下面放不下就放上面）
@@ -1726,9 +1799,24 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const stop = () => { pan = null; sc.classList.remove('panning'); };
     sc.addEventListener('pointerup', stop);
     sc.addEventListener('pointercancel', stop);
+    sc.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      applyMapZoom(mapScale + (e.deltaY < 0 ? 0.15 : -0.15));
+    }, { passive: false });
   }
+  $('map-zoom-in').addEventListener('click', () => applyMapZoom(mapScale + 0.15));
+  $('map-zoom-out').addEventListener('click', () => applyMapZoom(mapScale - 0.15));
+  $('map-zoom-100').addEventListener('click', () => applyMapZoom(1));
+  $('map-zoom-fit').addEventListener('click', () => {
+    const sc = $('map-scroll');
+    if (!mapBase.width || !mapBase.height) return;
+    const s = Math.min((sc.clientWidth - 64) / mapBase.width, (sc.clientHeight - 68) / mapBase.height, 1.5);
+    applyMapZoom(s, { keepCenter: false });
+  });
 
   function renderComposer() {
+    if (window.__VL_SHARE) { $('ask-form').hidden = true; return; }
     const busy = !!S.pending;
     const off = !S.sample;
     $('btn-send').disabled = busy || off;
@@ -2221,7 +2309,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
 
   // ---------- 本机服务 ----------
   function connectLocal() {
-    if (!/^https?:$/.test(location.protocol)) return Promise.resolve(null);
+    if (window.__VL_SHARE || !/^https?:$/.test(location.protocol)) return Promise.resolve(null);
     return fetch('api/rev', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((first) => (first && first.docs ? makeService(first) : null), () => null);
@@ -2368,7 +2456,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     efEl.hidden = false;
     efEl.innerHTML = es.map((e) => '<option value="' + esc(e) + '">' + esc(EFFORT_LABEL[e] || e) + '</option>').join('');
     const want = preferred || efEl.value || (cur && cur.defaultEffort) || aiCfg.effort || aiCfg.defaultEffort || 'medium';
-    efEl.value = es.includes(want) ? want : (cur && cur.defaultEffort && es.includes(cur.defaultEffort) ? cur.defaultEffort : (es.includes('high') ? 'high' : (es.includes('medium') ? 'medium' : es[0])));
+    const fb = [cur && cur.defaultEffort, aiCfg.defaultEffort, 'medium', 'high', es[0]].find((x) => x && es.includes(x));
+    efEl.value = es.includes(want) ? want : fb;
   }
   function fillSettings(cfg) {
     if (!cfg) return;
@@ -2417,6 +2506,79 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   $('cfg-model').addEventListener('change', () => saveSettings(true));
   $('cfg-effort').addEventListener('change', () => saveSettings(false));
-  loadSettings();
+  if (window.__VL_SHARE) {
+    const homeLink = document.querySelector('.top a.home');
+    if (homeLink) homeLink.hidden = true;
+    $('ai-ctl').hidden = true;
+    $('btn-share').hidden = true;
+    $('ask-form').hidden = true;
+  } else {
+    loadSettings();
+  }
+
+  // 主题切换：与首页共用 localStorage('vl-theme')
+  const THEME_MODES = ['system', 'light', 'dark'];
+  const THEME_INFO = {
+    system: { label: '系统', icon: '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' },
+    light: { label: '亮色', icon: '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' },
+    dark: { label: '暗色', icon: '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>' },
+  };
+  function getTheme() {
+    try { const t = localStorage.getItem('vl-theme'); return THEME_MODES.includes(t) ? t : 'system'; } catch { return 'system'; }
+  }
+  function applyTheme(mode) {
+    if (mode === 'light' || mode === 'dark') {
+      document.documentElement.dataset.theme = mode;
+      document.documentElement.style.colorScheme = mode;
+    } else {
+      delete document.documentElement.dataset.theme;
+      document.documentElement.style.colorScheme = '';
+    }
+    const info = THEME_INFO[mode] || THEME_INFO.system;
+    const btn = $('btn-theme');
+    if (btn) btn.innerHTML = info.icon + '<span>' + info.label + '</span>';
+  }
+  applyTheme(getTheme());
+  $('btn-theme').addEventListener('click', () => {
+    const cur = getTheme();
+    const next = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
+    try { localStorage.setItem('vl-theme', next); } catch {}
+    applyTheme(next);
+  });
+
+  // 分享静态结果：下载单文件离线 HTML，或通过本机 gh 一键发布成公开 Gist 静态链接
+  $('btn-share').addEventListener('click', () => {
+    if (!S.qas.length) { toast('还没有内容可以分享。'); return; }
+    $('modal-title').textContent = '分享静态页面';
+    $('modal-body').innerHTML = '<div class="share-box">' +
+      '<div class="share-card"><b>方式一：导出独立静态网页（.html）</b><p class="hint">将当前问答、SVG 图表、公式和交互式「地图」打包成一个零依赖 HTML 文件。发给任何人，双击即可打开并点击「地图」切换视图，也可直接部署到任意静态托管。</p><div class="row"><a class="btn primary" href="api/share?download=1" download>下载静态网页 (.html)</a><a class="btn" href="api/share" target="_blank" rel="noopener">新标签预览</a></div></div>' +
+      '<div class="share-card"><b>方式二：生成在线静态链接（GitHub Gist）</b><p class="hint">调用本机已登录的 GitHub CLI 创建一个公开 Gist，并生成可直接打开交互界面的静态预览链接。</p><div class="row"><button type="button" class="btn" id="btn-share-gist">生成公开静态链接</button><span class="hint" id="share-gist-msg"></span></div><div class="row" id="share-gist-res" hidden><input class="share-url" id="share-gist-url" readonly><button type="button" class="btn sm" id="btn-copy-gist">复制链接</button><a class="btn sm" id="share-gist-open" target="_blank" rel="noopener">打开</a></div></div>' +
+      '</div>';
+    $('modal').hidden = false;
+    $('btn-share-gist').addEventListener('click', async () => {
+      const btn = $('btn-share-gist'), msg = $('share-gist-msg'), resBox = $('share-gist-res');
+      btn.disabled = true;
+      msg.textContent = '正在发布到 GitHub Gist…';
+      try {
+        const r = await fetch('api/share-gist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.message || '发布失败');
+        const link = j.previewUrl || j.gistUrl;
+        $('share-gist-url').value = link;
+        $('share-gist-open').href = link;
+        resBox.hidden = false;
+        msg.textContent = '已发布（Gist：' + j.gistUrl + '）';
+      } catch (e) {
+        msg.textContent = e && e.message ? e.message : '发布失败';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    const copyBtn = $('btn-copy-gist');
+    if (copyBtn) copyBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('share-gist-url').value); toast('已复制静态链接'); }
+      catch { $('share-gist-url').select(); toast('请按 Ctrl+C 复制'); }
+    });
+  });
 })();
 </script>

@@ -16,7 +16,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HERE, SLUG, embed, renderTopic, codeRev, listTopics, listModels } from './render.mjs';
+import { HERE, SLUG, embed, renderTopic, renderShareHtml, codeRev, listTopics, listModels } from './render.mjs';
 
 // 数据目录和端口：环境变量 VIBE_LEARNING_HOME、VIBE_LEARNING_PORT 可以换（VISUAL_LEARNING_* 是旧名字，也认）
 const ROOT = process.env.VIBE_LEARNING_HOME || process.env.VISUAL_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning');
@@ -235,6 +235,24 @@ async function handle(req, res) {
       if (!st.isFile() || st.size > MAX_FILE) return json(res, 413, { error: 'too_large' });
       return json(res, 200, { name: p.get('name'), text: fs.readFileSync(f, 'utf8'), mtime: st.mtimeMs });
     }
+    case 'GET share': {
+      const out = renderShareHtml(dir);
+      if (!out) return json(res, 404, { error: 'not_found' });
+      const topic = readJson(path.join(dir, 'topic.json')) || {};
+      const safeName = String(topic.title || slug).replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || slug;
+      const headers = {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      };
+      if (p.get('download') === '1') {
+        headers['Content-Disposition'] = `attachment; filename="vibe-learning-${slug}.html"; filename*=UTF-8''${encodeURIComponent(safeName + '.html')}`;
+      }
+      res.writeHead(200, headers);
+      return res.end(out);
+    }
+    case 'POST share-gist':
+      return shareGist(dir, slug, res);
   }
   return json(res, 404, { error: 'not_found' });
 }
@@ -1238,6 +1256,33 @@ function errorCode(msg) {
   if (/rate.?limit|usage limit|limit reached|overloaded|RESOURCE_EXHAUSTED|quota|429|529/i.test(s)) return 'rate_limited';
   if (/prompt is too long|too long|context length/i.test(s)) return 'prompt_too_large';
   return 'upstream_error';
+}
+
+function shareGist(dir, slug, res) {
+  const gh = resolveCli('gh');
+  if (!gh) return json(res, 400, { error: 'no_gh', message: '本机找不到 GitHub CLI（gh），请改用「下载离线静态页 (.html)」。' });
+  const out = renderShareHtml(dir);
+  if (!out) return json(res, 404, { error: 'not_found' });
+  const topic = readJson(path.join(dir, 'topic.json')) || {};
+  const title = String(topic.title || slug).trim() || slug;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vl-gist-'));
+  const htmlPath = path.join(tmpDir, 'index.html');
+  fs.writeFileSync(htmlPath, out, 'utf8');
+  return new Promise((resolve) => {
+    execFile(gh, ['gist', 'create', '--public', '-d', `${title} - Vibe Learning`, htmlPath], { windowsHide: true, timeout: 60000 }, (err, stdout, stderr) => {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+      if (err) {
+        const msg = String(stderr || err.message || '发布失败').trim();
+        json(res, 500, { error: 'gist_failed', message: /auth|login/i.test(msg) ? 'GitHub CLI 尚未登录，请先在终端运行 gh auth login。' : msg.slice(0, 300) });
+        return resolve();
+      }
+      const gistUrl = String(stdout || '').trim().split(/\s+/).pop() || '';
+      const gistId = gistUrl.split('/').filter(Boolean).pop() || '';
+      const previewUrl = gistId ? `https://gisthost.github.io/?${gistId}` : '';
+      json(res, 200, { ok: true, gistUrl, previewUrl });
+      resolve();
+    });
+  });
 }
 
 function decodeJsonBody(buf) {

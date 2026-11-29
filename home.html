@@ -3,6 +3,15 @@
 <title>Vibe Learning</title>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+try {
+  var _vlT = localStorage.getItem('vl-theme');
+  if (_vlT === 'light' || _vlT === 'dark') {
+    document.documentElement.dataset.theme = _vlT;
+    document.documentElement.style.colorScheme = _vlT;
+  }
+} catch {}
+</script>
 <style>
 /* 首页：开新项目的输入框，下面是学过的项目。颜色、字体和学习页一样 */
 :root {
@@ -35,8 +44,10 @@
   --f-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --r: 10px;
 }
+:root[data-theme="light"] { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --paper: #0F141A; --sheet: #161C24; --ink: #E3E8EE; --ink-2: #A8B2BE; --ink-3: #737E8A; --rule: #27303B;
     --accent: #8D9CFF; --accent-ink: #0F141A; --accent-soft: #222A4D;
     --marker: #D8B43F; --marker-ink: #171200; --sel: rgba(141, 156, 255, .32);
@@ -45,6 +56,16 @@
     --r-contains: #8D9CFF; --r-isa: #B9A4F5; --r-needs: #5CC3D1; --r-causes: #F0A35E; --r-contrast: #F2867C; --r-extends: #5BC693; --r-example: #9AA4B0;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 28px rgba(0, 0, 0, .35);
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0F141A; --sheet: #161C24; --ink: #E3E8EE; --ink-2: #A8B2BE; --ink-3: #737E8A; --rule: #27303B;
+  --accent: #8D9CFF; --accent-ink: #0F141A; --accent-soft: #222A4D;
+  --marker: #D8B43F; --marker-ink: #171200; --sel: rgba(141, 156, 255, .32);
+  --ok: #5BC693; --ok-soft: #163126;
+  --code-bg: #1C242E;
+  --r-contains: #8D9CFF; --r-isa: #B9A4F5; --r-needs: #5CC3D1; --r-causes: #F0A35E; --r-contrast: #F2867C; --r-extends: #5BC693; --r-example: #9AA4B0;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 28px rgba(0, 0, 0, .35);
 }
 html, body { margin: 0; min-height: 100%; }
 *, *::before, *::after { box-sizing: border-box; }
@@ -66,10 +87,13 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
 #q:placeholder-shown ~ .send, .send:disabled { background: color-mix(in srgb, var(--ink-3) 28%, var(--paper)); color: var(--sheet); cursor: default; transform: none; }
 .status { margin: 10px 4px 0; color: var(--ink-3); font-size: 13px; }
 /* 模型与思考力度：紧挨着输入框下面，两个轻量下拉 */
-.ai-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 10px 4px 0; }
+.ai-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin: 10px 4px 0; }
 .ai-bar select { max-width: 240px; height: 30px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sheet); color: var(--ink-2); font-size: 12.5px; cursor: pointer; transition: border-color .15s, color .15s; }
 .ai-bar select:hover, .ai-bar select:focus { border-color: color-mix(in srgb, var(--accent) 50%, var(--rule)); color: var(--ink); outline: none; }
 .ai-bar select:disabled { opacity: .55; cursor: default; }
+.home-top { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 10px; }
+.theme-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sheet); color: var(--ink-2); font-size: 12.5px; cursor: pointer; transition: border-color .15s, color .15s; }
+.theme-btn:hover, .theme-btn:focus-visible { border-color: color-mix(in srgb, var(--accent) 50%, var(--rule)); color: var(--ink); outline: none; }
 /* 学过的项目：一张一张的卡片，最近问过的在前 */
 .list-h { margin: 52px 4px 12px; color: var(--ink-3); font-size: 13px; font-weight: 500; }
 .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 22px 12px; }
@@ -115,6 +139,9 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
 </style>
 
 <main class="home" id="home">
+  <div class="home-top">
+    <button type="button" class="theme-btn" id="theme-btn" title="切换暗色 / 亮色 / 跟随系统主题"></button>
+  </div>
   <header class="course-head" id="course-head" hidden></header>
   <h1 id="home-title">Vibe Learning</h1>
   <form class="ask-row" id="new">
@@ -325,7 +352,8 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
     efEl.hidden = false;
     efEl.innerHTML = es.map((e) => '<option value="' + esc(e) + '">' + esc(EFFORT_LABEL[e] || e) + '</option>').join('');
     const want = preferred || efEl.value || cur?.defaultEffort || aiCfg.effort || aiCfg.defaultEffort || 'medium';
-    efEl.value = es.includes(want) ? want : (cur?.defaultEffort && es.includes(cur.defaultEffort) ? cur.defaultEffort : (es.includes('high') ? 'high' : (es.includes('medium') ? 'medium' : es[0])));
+    const fb = [cur?.defaultEffort, aiCfg.defaultEffort, 'medium', 'high', es[0]].find((x) => x && es.includes(x));
+    efEl.value = es.includes(want) ? want : fb;
   }
   function fillSettings(cfg) {
     if (!cfg || data.course) return;
@@ -368,6 +396,39 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
   $('cfg-model').addEventListener('change', () => saveSettings(true));
   $('cfg-effort').addEventListener('change', () => saveSettings(false));
   loadSettings();
+
+  // 主题切换：跟随系统 / 亮色 / 暗色，存进 localStorage，与学习页共用
+  const THEME_MODES = ['system', 'light', 'dark'];
+  const THEME_INFO = {
+    system: { label: '主题：跟随系统', icon: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' },
+    light: { label: '主题：亮色', icon: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' },
+    dark: { label: '主题：暗色', icon: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>' },
+  };
+  function getTheme() {
+    try {
+      const t = localStorage.getItem('vl-theme');
+      return THEME_MODES.includes(t) ? t : 'system';
+    } catch { return 'system'; }
+  }
+  function applyTheme(mode) {
+    if (mode === 'light' || mode === 'dark') {
+      document.documentElement.dataset.theme = mode;
+      document.documentElement.style.colorScheme = mode;
+    } else {
+      delete document.documentElement.dataset.theme;
+      document.documentElement.style.colorScheme = '';
+    }
+    const info = THEME_INFO[mode] || THEME_INFO.system;
+    const btn = $('theme-btn');
+    if (btn) btn.innerHTML = info.icon + '<span>' + info.label + '</span>';
+  }
+  applyTheme(getTheme());
+  $('theme-btn').addEventListener('click', () => {
+    const cur = getTheme();
+    const next = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
+    try { localStorage.setItem('vl-theme', next); } catch {}
+    applyTheme(next);
+  });
 
   // 写了一句话：开一个新项目，跳进去，让它回答这句话
   let busy = false;

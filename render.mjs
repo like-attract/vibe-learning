@@ -26,6 +26,64 @@ export function renderTopic(dir) {
     .replace('__SPEC_JSON__', () => embed(spec)) + '\n</html>\n';
 }
 
+const MIME_IMG = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
+function inlineKatexCss() {
+  const dir = path.join(HERE, 'vendor', 'katex');
+  const css = fs.readFileSync(path.join(dir, 'katex.min.css'), 'utf8');
+  return css
+    .replace(/url\(fonts\/([^)]+\.woff2)\)/g, (m, file) => {
+      try {
+        const b64 = fs.readFileSync(path.join(dir, 'fonts', file)).toString('base64');
+        return `url(data:font/woff2;base64,${b64})`;
+      } catch { return m; }
+    })
+    .replace(/,url\(fonts\/[^)]+\.(?:woff|ttf)\) format\("[^"]+"\)/g, '');
+}
+
+// 导出单文件离线静态页：把 vendor 脚本/样式/字体和所有 qa 数据打包进一个独立 HTML，对方打开即可看并切换地图
+export function renderShareHtml(dir) {
+  const topic = readJson(path.join(dir, 'topic.json'));
+  if (!topic) return null;
+  const slug = path.basename(dir);
+  const qas = readQAs(path.dirname(dir), slug).sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
+  // 若有小图在 media/ 下，顺手内联成 data URI，避免离线打不开
+  for (const qa of qas) {
+    for (const b of arr(qa.blocks)) {
+      if (b?.t !== 'img') continue;
+      for (const it of arr(b.items)) {
+        if (!str(it?.src) || !it.src.startsWith('media/')) continue;
+        const name = it.src.slice(6);
+        const f = path.join(dir, 'media', name);
+        const mime = MIME_IMG[path.extname(name).toLowerCase()];
+        try {
+          if (mime && fs.statSync(f).size <= 2 * 1024 * 1024) {
+            it.src = `data:${mime};base64,${fs.readFileSync(f).toString('base64')}`;
+          }
+        } catch { /* 跳过 */ }
+      }
+    }
+  }
+  const spec = fs.readFileSync(path.join(HERE, 'answer-spec.md'), 'utf8');
+  let template = fs.readFileSync(path.join(HERE, 'template.html'), 'utf8');
+  const safeJs = (p) => fs.readFileSync(p, 'utf8').replace(/<\/script/gi, '<\\/script');
+  const safeCss = inlineKatexCss().replace(/<\/style/gi, '<\\/style');
+  const markedJs = safeJs(path.join(HERE, 'vendor', 'marked.min.js'));
+  const purifyJs = safeJs(path.join(HERE, 'vendor', 'purify.min.js'));
+  const katexJs = safeJs(path.join(HERE, 'vendor', 'katex', 'katex.min.js'));
+
+  template = template
+    .replace('<link rel="stylesheet" href="/_vendor/katex/katex.min.css">', () => `<style>${safeCss}</style>`)
+    .replace('<script src="/_vendor/marked.min.js"></script>', () => `<script>${markedJs}</script>`)
+    .replace('<script src="/_vendor/purify.min.js"></script>', () => `<script>${purifyJs}</script>`)
+    .replace('<script src="/_vendor/katex/katex.min.js"></script>', () => `<script>${katexJs}</script>`)
+    .replace('__TITLE__', () => escapeHtml(topic.title || 'Vibe Learning'))
+    .replace('__TOPIC_JSON__', () => embed(topic))
+    .replace('__SPEC_JSON__', () => embed(spec))
+    .replace(/<script>\r?\n\(\(\) => \{/, () => `<script>\nwindow.__VL_SHARE = true;\nwindow.__VL_DATA = ${embed({ qa: qas })};\n</script>\n<script>\n(() => {`);
+
+  return '<!DOCTYPE html>\n<html lang="zh-CN">\n' + template + '\n</html>\n';
+}
+
 // 页面代码最后改动的时间：模板或回答格式改了，开着的页面就刷新
 export function codeRev() {
   const m = (f) => { try { return fs.statSync(path.join(HERE, f)).mtimeMs; } catch { return 0; } };
