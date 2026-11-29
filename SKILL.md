@@ -65,6 +65,19 @@ irm https://raw.githubusercontent.com/like-attract/vibe-learning/main/install.ps
 
 页面上的 AI 默认只读得到每个学习项目自己的文件夹。他想让它讲自己电脑上的代码、软件、设置时，先用一句话说清：打开以后它能读这台电脑上的所有文件；它也会上网查资料，网页里万一藏着骗 AI 的话，可能被骗去读私人文件。他同意了，在 `~/.vibe-learning/settings.json` 里写 `{"readAnywhere": true}`（文件已经有别的内容就只加这一项），下一次提问起生效。想关掉，删掉这一项。
 
+## 发布学习页到 ZCode Sites（静态分享链接）
+
+如果用户说「把某某学习页发布到 ZCode Sites / ZCode 网页」或者页面里点分享提示需要 ZCode 会话凭证：
+1. 先说明：这会把该学习项目的问答和图表打包发布到他的公开 ZCode Sites 静态托管站点（所有分享页共用 `vibe-learning-share` 站点、按 `/<slug>/` 区分），确认后执行；
+2. 若不知道 `slug`，先查 `~/.vibe-learning/*/topic.json` 找到对应标题的 `slug`；
+3. 运行：
+
+```
+"$NODE" "$VL/share-site.mjs" <slug>
+```
+
+成功会输出 `pageUrl`（例如 `https://vibe-learning-share-xxxx.zcode.site/<slug>/`），直接发给用户即可。另外，如果用户想在网页里直接一键发布，可以在 ZCode 里先运行 `"$NODE" "$VL/serve.mjs" stop` 再运行 `"$NODE" "$VL/serve.mjs"`，让后台服务继承当前 ZCode 会话的凭证。
+
 ## 出问题
 
 - **点图标没反应、首页打不开**：运行 `"$NODE" "$VL/serve.mjs"` 看它说什么；日志在 `~/.vibe-learning/server.log`，Windows 上点图标的输出还在 `~/.vibe-learning/launch.log`。端口被占了，告诉他是哪个程序占的（Mac：`lsof -i :4178`；Windows：`Get-NetTCPConnection -LocalPort 4178` 看 `OwningProcess`，再 `Get-Process -Id <它>`）。

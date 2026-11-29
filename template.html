@@ -2546,15 +2546,53 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     applyTheme(next);
   });
 
-  // 分享静态结果：下载单文件离线 HTML，或通过本机 gh 一键发布成公开 Gist 静态链接
+  // 分享静态结果：发布到 ZCode Sites（推荐高并发）、下载单文件离线 HTML，或通过本机 gh 发布成 Gist 链接
   $('btn-share').addEventListener('click', () => {
     if (!S.qas.length) { toast('还没有内容可以分享。'); return; }
     $('modal-title').textContent = '分享静态页面';
     $('modal-body').innerHTML = '<div class="share-box">' +
-      '<div class="share-card"><b>方式一：导出独立静态网页（.html）</b><p class="hint">将当前问答、SVG 图表、公式和交互式「地图」打包成一个零依赖 HTML 文件。发给任何人，双击即可打开并点击「地图」切换视图，也可直接部署到任意静态托管。</p><div class="row"><a class="btn primary" href="api/share?download=1" download>下载静态网页 (.html)</a><a class="btn" href="api/share" target="_blank" rel="noopener">新标签预览</a></div></div>' +
-      '<div class="share-card"><b>方式二：生成在线静态链接（GitHub Gist）</b><p class="hint">调用本机已登录的 GitHub CLI 创建一个公开 Gist，并生成可直接打开交互界面的静态预览链接。</p><div class="row"><button type="button" class="btn" id="btn-share-gist">生成公开静态链接</button><span class="hint" id="share-gist-msg"></span></div><div class="row" id="share-gist-res" hidden><input class="share-url" id="share-gist-url" readonly><button type="button" class="btn sm" id="btn-copy-gist">复制链接</button><a class="btn sm" id="share-gist-open" target="_blank" rel="noopener">打开</a></div></div>' +
+      '<div class="share-card"><b>方式一：发布到 ZCode Sites（推荐 · 支持多人并发）</b><p class="hint">发布到你账号下的独立静态站点（所有分享页共用同一个站点，按子路径访问，每月 100 万次请求额度）。</p><div class="row"><button type="button" class="btn primary" id="btn-share-site">发布到 ZCode Sites</button><span class="hint" id="share-site-msg"></span></div><div class="row" id="share-site-res" hidden><input class="share-url" id="share-site-url" readonly><button type="button" class="btn sm" id="btn-copy-site">复制链接</button><a class="btn sm" id="share-site-open" target="_blank" rel="noopener">打开</a></div><div class="row" id="share-site-cmd-row" hidden><input class="share-url" id="share-site-cmd" readonly><button type="button" class="btn sm" id="btn-copy-site-cmd">复制指令发给 ZCode</button></div></div>' +
+      '<div class="share-card"><b>方式二：导出独立静态网页（.html）</b><p class="hint">将当前问答、SVG 图表、公式和交互式「地图」打包成一个零依赖 HTML 文件。发给任何人，双击即可打开并点击「地图」切换视图，也可直接部署到任意静态托管。</p><div class="row"><a class="btn" href="api/share?download=1" download>下载静态网页 (.html)</a><a class="btn" href="api/share" target="_blank" rel="noopener">新标签预览</a></div></div>' +
+      '<div class="share-card"><b>方式三：生成在线静态链接（GitHub Gist · 适合少数人查看）</b><p class="hint">调用本机已登录的 GitHub CLI 创建一个公开 Gist，并生成静态预览链接（多人同时打开可能触发 GitHub API 限流）。</p><div class="row"><button type="button" class="btn" id="btn-share-gist">生成 Gist 静态链接</button><span class="hint" id="share-gist-msg"></span></div><div class="row" id="share-gist-res" hidden><input class="share-url" id="share-gist-url" readonly><button type="button" class="btn sm" id="btn-copy-gist">复制链接</button><a class="btn sm" id="share-gist-open" target="_blank" rel="noopener">打开</a></div></div>' +
       '</div>';
     $('modal').hidden = false;
+
+    $('btn-share-site').addEventListener('click', async () => {
+      const btn = $('btn-share-site'), msg = $('share-site-msg'), resBox = $('share-site-res'), cmdRow = $('share-site-cmd-row');
+      btn.disabled = true;
+      cmdRow.hidden = true;
+      msg.textContent = '正在打包并部署到 ZCode Sites（首次约需几十秒）…';
+      try {
+        const r = await fetch('api/share-site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          if (j && j.needsZcodeSession) {
+            $('share-site-cmd').value = '把 Vibe Learning 的「' + (TOPIC.title || TOPIC.slug) + '」（slug: ' + TOPIC.slug + '）发布到 ZCode Sites';
+            cmdRow.hidden = false;
+          }
+          throw new Error((j && j.message) || '发布失败');
+        }
+        $('share-site-url').value = j.pageUrl;
+        $('share-site-open').href = j.pageUrl;
+        resBox.hidden = false;
+        msg.textContent = '已上线（站点：' + j.siteUrl + '）';
+      } catch (e) {
+        msg.textContent = e && e.message ? e.message : '发布失败';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    const copySiteBtn = $('btn-copy-site');
+    if (copySiteBtn) copySiteBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('share-site-url').value); toast('已复制 ZCode Sites 链接'); }
+      catch { $('share-site-url').select(); toast('请按 Ctrl+C 复制'); }
+    });
+    const copyCmdBtn = $('btn-copy-site-cmd');
+    if (copyCmdBtn) copyCmdBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('share-site-cmd').value); toast('已复制，发给 ZCode 即可发布'); }
+      catch { $('share-site-cmd').select(); toast('请按 Ctrl+C 复制'); }
+    });
+
     $('btn-share-gist').addEventListener('click', async () => {
       const btn = $('btn-share-gist'), msg = $('share-gist-msg'), resBox = $('share-gist-res');
       btn.disabled = true;
