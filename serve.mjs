@@ -6,7 +6,7 @@
 //   node serve.mjs run        在前台运行（看日志、调试用）
 // 每个学习项目在数据目录下的 <项目>/ 里：topic.json 是项目本身，data/qa/ 是问答（一问一个 JSON 文件），
 // files/ 是页面上的 AI 存下的资料。
-// 页面里提问，交给这台电脑上的命令行 AI：Antigravity（agy）或 Claude Code（claude -p），走学习者自己的登录，花的是它的额度。
+// 页面里提问，交给这台电脑上的命令行 AI：ZCode（zcode）、Antigravity（agy）或 Claude Code（claude -p），走学习者自己的登录，花的是它的额度。
 // 它能上网查；只读得到这个项目的文件夹和 topic.json 里 sources 写的路径（数据目录的 settings.json 里
 // readAnywhere 为 true 时，整台电脑都读得到）；只能往这个项目的 files/ 里写，不能运行命令。
 import http from 'node:http';
@@ -119,8 +119,19 @@ function serve() {
   });
   server.listen(PORT, HOST, () => {
     console.log(`${new Date().toISOString()} Vibe Learning 已启动：${BASE}/（数据目录 ${ROOT}）`);
-    if (agentName() === 'agy') listAgyModels().catch(() => {});
+    const agent = agentName();
+    if (agent === 'zcode') listZcodeModels().catch(() => {});
+    else if (agent === 'agy') listAgyModels().catch(() => {});
   });
+  const shutdown = () => {
+    server.close();
+    const tasks = [];
+    for (const set of RUNS.values()) for (const run of set) tasks.push(run.kill().catch(() => {}));
+    Promise.all(tasks).finally(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2500).unref();
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 async function handle(req, res) {
@@ -483,8 +494,9 @@ async function ask(req, res, dir) {
 }
 
 // ---------- 本机的 AI ----------
-// 两种命令行 AI，对外一个样（startAgent）：
-//   agy：Antigravity CLI（agy -p），走学习者自己 Antigravity 的登录和额度。Windows 上装了它就默认用它
+// 三种命令行 AI，对外一个样（startAgent）：
+//   zcode：ZCode Agent（zcode app-server），走学习者自己 ZCode 的登录和模型配置。Windows 上装了它就优先支持
+//   agy：Antigravity CLI（agy -p），走学习者自己 Antigravity 的登录和额度
 //   claude：Claude Code（claude -p），走学习者自己 Claude Code 的登录和额度。Mac 上默认用它
 // 用哪个：环境变量 VIBE_LEARNING_AGENT > 数据目录 settings.json 的 agent > 看这台电脑装了哪个
 // tools：learn（回答问题：能读、能搜、能上网查，只能往 files/ 里写）、research（开题：能读、能上网查，不写）、none。
@@ -497,6 +509,7 @@ const CLAUDE_EFFORT = 'high';
 // agy：模型默认用它自己设好的那个（agy models 列出能用的），思考力度 medium；settings.json 的 model、effort 或环境变量可以换。
 // 实测：high 一个带图的回答要先闷头想两分多钟才出第一个字，学习者以为卡住了；medium 一分半左右答完，图照样画得对
 const AGY_EFFORT = 'medium';
+const ZCODE_EFFORT = 'high';
 // 每种是 [能用的工具, 不用问就允许的]；没列进第二项的，--permission-mode dontAsk 下一律拒绝。
 // 工作目录和 --add-dir 的目录里本来就能读、能搜，不用列；写文件归 Edit(…) 管（也管 Write）
 const CLAUDE_TOOLS = {
@@ -504,7 +517,7 @@ const CLAUDE_TOOLS = {
   research: ['Read,Grep,Glob,WebSearch,WebFetch', 'WebSearch,WebFetch'],
 };
 const READ_ANYWHERE = 'Read,Grep,Glob';
-const NARROW = '\n\n这台电脑上，你只读得到这个学习项目的文件夹，和材料里列出的资料路径，别处的文件读不到。学习者想让你读他电脑上别的文件，可以在 Antigravity 或 Claude Code 里说「让 Vibe Learning 能读我电脑上的文件」。';
+const NARROW = '\n\n这台电脑上，你只读得到这个学习项目的文件夹，和材料里列出的资料路径，别处的文件读不到。学习者想让你读他电脑上别的文件，可以在 ZCode、Antigravity 或 Claude Code 里说「让 Vibe Learning 能读我电脑上的文件」。';
 // agy 读了不让读的文件，不是报个错接着答，而是这一轮直接结束、什么也没说；它也挡不住往项目文件夹根上新建文件。都在提示词里交代
 const AGY_NARROW = '读别处的文件会被挡住，这一次回答就直接断了，所以不要去读。';
 const AGY_RULES = {
@@ -512,15 +525,23 @@ const AGY_RULES = {
   research: '\n\n你不能运行命令，也不要写任何文件。',
   none: '\n\n这次不用任何工具，直接回答。',
 };
-const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const ZCODE_TOOLS = {
+  learn: ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'Write', 'Edit'],
+  research: ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch'],
+  none: [],
+};
+const EFFORTS = ['disabled', 'low', 'medium', 'high', 'xhigh', 'max'];
 const EFFORT_ID_RE = /-(xhigh|high|medium|low)$/i;
 const EFFORT_NAME_RE = /\s*\((xhigh|high|medium|low)\)\s*$/i;
 const CLAUDE_MODELS = [
-  { id: 'opus', name: 'Claude Opus', efforts: EFFORTS },
-  { id: 'sonnet', name: 'Claude Sonnet', efforts: EFFORTS },
-  { id: 'haiku', name: 'Claude Haiku', efforts: EFFORTS },
+  { id: 'opus', name: 'Claude Opus', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'sonnet', name: 'Claude Sonnet', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'haiku', name: 'Claude Haiku', efforts: ['low', 'medium', 'high', 'xhigh'] },
 ];
-const MODEL_CACHE = { agy: { at: 0, list: [], pending: null } };
+const MODEL_CACHE = {
+  agy: { at: 0, list: [], pending: null },
+  zcode: { at: 0, list: [], pending: null },
+};
 
 // 把 agy models 输出的变体（如 gemini-4-neon-high / medium / low）按基础模型合并成一组，
 // 每组只保留纯模型名、该模型实际支持的思考力度，以及各档位对应的真实模型 id
@@ -582,11 +603,125 @@ function listAgyModels() {
   return p;
 }
 
+function formatZcodeModels(available) {
+  if (!Array.isArray(available)) return [];
+  return available
+    .filter((m) => m?.ref?.providerId && m?.ref?.modelId && !m.disabled)
+    .map((m) => {
+      const id = `${m.ref.providerId}/${m.ref.modelId}`;
+      const label = m.label || m.ref.modelId;
+      const provider = m.providerLabel || m.ref.providerId;
+      const levels = Array.isArray(m.reasoning?.levels) ? m.reasoning.levels.map((l) => l?.value).filter(Boolean) : [];
+      return {
+        id,
+        name: provider ? `${label} (${provider})` : label,
+        efforts: levels,
+        defaultEffort: m.reasoning?.defaultLevel || levels[0] || '',
+      };
+    });
+}
+
+function spawnZcodeAppServer(file, cwd, env) {
+  if (/\.cjs$/i.test(file)) return spawn(process.execPath, [file, 'app-server'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  return spawnCli(file, ['app-server'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+}
+
+function cleanAgentEnv() {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (isSessionEnv(k)) delete env[k];
+  return env;
+}
+
+function handleZcodeClientRequest(child, msg) {
+  if (!msg?.id || !msg?.method) return false;
+  let result = {};
+  if (msg.method === 'session/requestRuntimePreferences') {
+    result = {
+      nativeSearchEnhancementsEnabled: false,
+      toolSearchMode: 'off',
+      totalTokensReminderEnabled: false,
+      agentAlwaysBackgroundEnabled: false,
+      subagentRuntimeConfigEnabled: false,
+      appControlEnabled: false,
+    };
+  } else if (msg.method === 'session/readReplyLanguage') {
+    result = { language: 'zh-CN' };
+  } else if (msg.method === 'subagents/readRuntimeConfig') {
+    result = { kind: 'built-in-fallback' };
+  }
+  try { child.stdin.write(JSON.stringify({ id: msg.id, result }) + '\n'); } catch { /* 已退出 */ }
+  return true;
+}
+
+function listZcodeModels() {
+  const now = Date.now();
+  if (MODEL_CACHE.zcode.list.length && now - MODEL_CACHE.zcode.at < 10 * 60 * 1000) {
+    return Promise.resolve(MODEL_CACHE.zcode.list);
+  }
+  if (MODEL_CACHE.zcode.pending) return MODEL_CACHE.zcode.pending;
+  const file = resolveCli('zcode');
+  if (!file) return Promise.resolve([]);
+  const env = cleanAgentEnv();
+  const cwd = fs.existsSync(ROOT) ? ROOT : HERE;
+  const p = new Promise((resolve) => {
+    const child = spawnZcodeAppServer(file, cwd, env);
+    let nextId = 1;
+    const pending = new Map();
+    let settled = false;
+    const done = (list) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killTree(child.pid).catch(() => {});
+      resolve(list);
+    };
+    const timer = setTimeout(() => done(MODEL_CACHE.zcode.list), 20000);
+    const call = (method, params) => {
+      const id = nextId++;
+      return new Promise((res, rej) => {
+        pending.set(id, { res, rej });
+        try { child.stdin.write(JSON.stringify({ id, method, params }) + '\n'); } catch (e) { rej(e); }
+      });
+    };
+    child.on('error', () => done(MODEL_CACHE.zcode.list));
+    child.on('close', () => done(MODEL_CACHE.zcode.list));
+    readline.createInterface({ input: child.stdout }).on('line', (line) => {
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (handleZcodeClientRequest(child, msg)) return;
+      if (msg.id && pending.has(msg.id)) {
+        const cb = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) cb.rej(msg.error); else cb.res(msg.result);
+      }
+    });
+    call('session/create', {
+      workspace: { workspacePath: cwd, workspaceKey: cwd },
+      mode: 'plan',
+      titleGenerationEnabled: false,
+      persistence: 'deferred',
+      toolAllowlist: [],
+    }).then(async (created) => {
+      const list = formatZcodeModels(created?.settings?.model?.available);
+      if (list.length) MODEL_CACHE.zcode = { at: Date.now(), list, pending: null };
+      const sid = created?.session?.sessionId;
+      if (sid) await call('session/close', { sessionId: sid }).catch(() => {});
+      done(list.length ? list : MODEL_CACHE.zcode.list);
+    }).catch(() => done(MODEL_CACHE.zcode.list));
+  }).finally(() => { MODEL_CACHE.zcode.pending = null; });
+  MODEL_CACHE.zcode.pending = p;
+  return p;
+}
+
 async function getSettings(res, cachedOnly = false) {
   const agent = agentName();
   const s = settings();
-  const defaultEffort = agent === 'agy' ? AGY_EFFORT : CLAUDE_EFFORT;
-  const models = agent === 'agy' ? (cachedOnly ? MODEL_CACHE.agy.list : await listAgyModels()) : CLAUDE_MODELS;
+  const defaultEffort = agent === 'zcode' ? ZCODE_EFFORT : agent === 'agy' ? AGY_EFFORT : CLAUDE_EFFORT;
+  const models = agent === 'zcode'
+    ? (cachedOnly ? MODEL_CACHE.zcode.list : await listZcodeModels())
+    : agent === 'agy'
+      ? (cachedOnly ? MODEL_CACHE.agy.list : await listAgyModels())
+      : CLAUDE_MODELS;
   const model = String(process.env.VIBE_LEARNING_MODEL || s.model || '').trim();
   const effort = String(process.env.VIBE_LEARNING_EFFORT || s.effort || defaultEffort).trim();
   return json(res, 200, { agent, model, effort, defaultEffort, models, efforts: EFFORTS });
@@ -629,19 +764,36 @@ function sourceDirs(cwd) {
 }
 // 从 Claude Code 里启动时会带上这些，传给子进程会让它以为自己是嵌套会话
 const SESSION_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_PID', 'CLAUDE_EFFORT'];
-// 从 Antigravity 桌面端启动时带上的，同理
-const isSessionEnv = (k) => SESSION_ENV.includes(k) || k.startsWith('ANTIGRAVITY_') || k === 'AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP';
+// 从 ZCode / Antigravity / Claude Code 启动时带上的会话环境变量，传给子进程会干扰嵌套运行
+const isSessionEnv = (k) => SESSION_ENV.includes(k) || k.startsWith('ANTIGRAVITY_') || k === 'AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP' || k.startsWith('ZCODE_SESSION_') || k.startsWith('ZCODE_PARENT_');
 
-// 用哪个 AI：环境变量 VIBE_LEARNING_AGENT > settings.json 的 agent > 这台电脑装了哪个（Windows 先找 agy，别处先找 claude）
-const AGENTS = ['agy', 'claude'];
+// 用哪个 AI：环境变量 VIBE_LEARNING_AGENT > settings.json 的 agent > 这台电脑装了哪个（Windows 先找 zcode、再找 agy/claude；Mac 先找 claude）
+const AGENTS = ['zcode', 'agy', 'claude'];
 function agentName() {
   const want = String(process.env.VIBE_LEARNING_AGENT || settings().agent || '').trim().toLowerCase();
   if (AGENTS.includes(want)) return want;
-  const order = process.platform === 'win32' ? ['agy', 'claude'] : ['claude', 'agy'];
+  const order = process.platform === 'win32' ? ['zcode', 'agy', 'claude'] : ['claude', 'zcode', 'agy'];
   return order.find((n) => resolveCli(n)) ?? order[0];
 }
 // 找命令行程序的完整路径：先找 PATH，再找常见的安装位置（从桌面快捷方式打开时，PATH 里常常少了它们）
 const CLI_FOUND = new Map();
+function resolveZcode() {
+  const envPath = process.env.VIBE_LEARNING_ZCODE;
+  if (envPath && fs.existsSync(envPath)) return envPath;
+  const home = os.homedir();
+  const cands = process.platform === 'win32'
+    ? [
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'ZCode', 'resources', 'glm', 'zcode.cjs'),
+        'D:\\Program Files\\ZCode\\resources\\glm\\zcode.cjs',
+        path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs'),
+        path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'ZCode', 'resources', 'glm', 'zcode.cjs'),
+      ]
+    : ['/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs', path.join(home, 'Applications', 'ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs')];
+  for (const p of cands) {
+    try { if (fs.statSync(p).isFile()) return p; } catch { /* 没有 */ }
+  }
+  return null;
+}
 function resolveCli(name) {
   const hit = CLI_FOUND.get(name);
   if (hit && fs.existsSync(hit)) return hit;
@@ -658,6 +810,10 @@ function resolveCli(name) {
       const f = path.join(dir, name + e);
       try { if (fs.statSync(f).isFile()) { CLI_FOUND.set(name, f); return f; } } catch { /* 没有 */ }
     }
+  }
+  if (name === 'zcode') {
+    const z = resolveZcode();
+    if (z) { CLI_FOUND.set(name, z); return z; }
   }
   return null;
 }
@@ -690,7 +846,154 @@ function startAgent(opts) {
   const name = agentName();
   const file = resolveCli(name);
   if (!file) return { done: Promise.resolve({ error: 'no_cli', message: `找不到 ${name}`, text: '' }), kill: () => Promise.resolve() };
+  if (name === 'zcode') return startZcode(file, opts);
   return (name === 'agy' ? startAgy : startClaude)(file, opts);
+}
+
+function parseZcodeModelRef(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const i = s.indexOf('/');
+  if (i <= 0 || i === s.length - 1) return null;
+  return { providerId: s.slice(0, i), modelId: s.slice(i + 1) };
+}
+
+function startZcode(file, { prompt, cwd, tools, onDelta = () => {}, onStatus = () => {} }) {
+  const env = cleanAgentEnv();
+  const s = settings();
+  const kind = ZCODE_TOOLS[tools] ? tools : 'none';
+  const wide = kind !== 'none' && s.readAnywhere === true;
+  const rawModel = String(process.env.VIBE_LEARNING_MODEL || s.model || '').trim();
+  const wantRef = parseZcodeModelRef(rawModel);
+  const wantEffort = String(process.env.VIBE_LEARNING_EFFORT || s.effort || ZCODE_EFFORT).trim();
+  const system = SYSTEM + (kind !== 'none' && !wide ? NARROW : '') + AGY_RULES[kind];
+
+  const trace = (what) => fs.appendFile(path.join(ROOT, 'agent.log'), `${new Date().toISOString()} ${path.basename(cwd)} [zcode] ${what}\n`, () => {});
+  trace(`开始 ${kind} 提示词 ${prompt.length} 字`);
+
+  const child = spawnZcodeAppServer(file, cwd, env);
+  const closed = new Promise((r) => child.on('close', r));
+  const st = { text: '', finalText: '', stderr: '', over: false, sid: null, usedModel: rawModel || 'zcode' };
+  let settle;
+  const done = new Promise((r) => { settle = r; });
+  const finish = (o) => {
+    if (st.over) return;
+    st.over = true;
+    settle(o);
+    if (st.sid) call('session/close', { sessionId: st.sid }).catch(() => {}).finally(() => killTree(child.pid));
+    else killTree(child.pid);
+  };
+
+  let nextId = 1;
+  const pending = new Map();
+  const call = (method, params) => {
+    const id = nextId++;
+    return new Promise((res, rej) => {
+      pending.set(id, { res, rej });
+      try { child.stdin.write(JSON.stringify({ id, method, params }) + '\n'); } catch (e) { rej(e); }
+    });
+  };
+
+  const seenTools = new Set();
+  child.on('error', (e) => finish({ error: e.code === 'ENOENT' ? 'no_cli' : 'upstream_error', message: e.message, text: st.text }));
+  child.stderr.on('data', (b) => { st.stderr = (st.stderr + b).slice(-4000); });
+  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (handleZcodeClientRequest(child, msg)) return;
+    if (msg.id && pending.has(msg.id)) {
+      const cb = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) cb.rej(msg.error); else cb.res(msg.result);
+      return;
+    }
+    if (msg.method === 'session/event') {
+      const p = msg.params?.payload ?? {};
+      if (p.kind === 'text_delta' && typeof p.delta === 'string') {
+        st.text += p.delta;
+        if (!st.over) onDelta(p.delta);
+      } else if ((p.kind === 'tool_call' || p.kind === 'started') && p.toolName && !seenTools.has(p.toolCallId)) {
+        if (p.toolCallId) seenTools.add(p.toolCallId);
+        st.text = '';
+        trace(`工具 ${p.toolName}`);
+        if (!st.over) onStatus(toolStatus(p.toolName, p.input));
+      } else if (typeof p.response === 'string' && p.response.trim()) {
+        st.finalText = p.response;
+      }
+    } else if (msg.method === 'v4/telemetry/event' && msg.params?.kind === 'turn.terminal') {
+      const tp = msg.params;
+      trace(`结束 ${tp.status} ${Math.round((tp.durationMs ?? 0) / 1000)} 秒`);
+      if (tp.status === 'cancelled') finish({ error: 'cancelled', text: st.text });
+      else if (tp.status !== 'success') {
+        const why = String(tp.errorMessage || tp.errorCode || st.stderr || tp.status || '');
+        finish({ error: errorCode(why), message: why.slice(0, 400), text: st.text });
+      } else {
+        const text = st.finalText.trim() ? st.finalText : st.text;
+        if (text.trim()) finish({ text, model: st.usedModel });
+        else finish({ error: errorCode(st.stderr), message: st.stderr.trim().slice(-400), text: '' });
+      }
+    }
+  });
+  child.on('close', () => {
+    if (st.over) return;
+    if (st.stderr.trim()) console.error(new Date().toISOString(), 'zcode：', st.stderr.trim().slice(-800));
+    if (st.text) finish({ text: st.text, model: st.usedModel });
+    else finish({ error: errorCode(st.stderr), message: st.stderr.trim().slice(-400), text: '' });
+  });
+
+  (async () => {
+    const dirs = kind === 'none' || wide ? [] : sourceDirs(cwd);
+    const createParams = {
+      workspace: { workspacePath: cwd, workspaceKey: cwd },
+      ...(dirs.length ? { additionalDirectories: dirs } : {}),
+      mode: kind === 'learn' ? 'yolo' : 'plan',
+      titleGenerationEnabled: false,
+      persistence: 'deferred',
+      toolAllowlist: ZCODE_TOOLS[kind],
+    };
+    if (wantRef) {
+      createParams.model = { ...wantRef, ...(wantEffort ? { options: { reasoningLevel: wantEffort } } : {}) };
+      if (wantEffort) createParams.thoughtLevel = wantEffort;
+    }
+    const created = await call('session/create', createParams);
+    st.sid = created?.session?.sessionId;
+    const avail = created?.settings?.model?.available;
+    const formatted = formatZcodeModels(avail);
+    if (formatted.length) MODEL_CACHE.zcode = { at: Date.now(), list: formatted, pending: null };
+    const activeRef = wantRef || created?.session?.model;
+    let modelSelection;
+    if (activeRef?.providerId && activeRef?.modelId) {
+      st.usedModel = `${activeRef.providerId}/${activeRef.modelId}`;
+      const match = Array.isArray(avail) ? avail.find((m) => m?.ref?.providerId === activeRef.providerId && m?.ref?.modelId === activeRef.modelId) : null;
+      const levels = Array.isArray(match?.reasoning?.levels) ? match.reasoning.levels.map((l) => l?.value).filter(Boolean) : [];
+      const level = (wantEffort && (!levels.length || levels.includes(wantEffort)))
+        ? wantEffort
+        : (match?.reasoning?.defaultLevel || levels[0] || '');
+      modelSelection = {
+        providerId: activeRef.providerId,
+        modelId: activeRef.modelId,
+        ...(level ? { options: { reasoningLevel: level } } : {}),
+      };
+    }
+    await call('session/subscribe', { sessionId: st.sid, deliveryKind: 'desktop-continuous' });
+    await call('session/send', {
+      sessionId: st.sid,
+      content: system + '\n\n' + prompt,
+      ...(modelSelection ? { modelSelection } : {}),
+    });
+  })().catch((e) => {
+    const msg = String(e?.data?.underlyingErrorMessage || e?.message || e || '');
+    trace(`出错 ${msg.slice(0, 200)}`);
+    finish({ error: errorCode(msg + ' ' + st.stderr), message: msg.slice(0, 400), text: st.text });
+  });
+
+  const kill = () => {
+    const sid = st.sid;
+    if (!st.over && sid) call('session/stop', { sessionId: sid }).catch(() => {});
+    finish({ error: 'cancelled', text: st.text });
+    return Promise.race([closed, sleep(3000)]);
+  };
+  return { done, kill };
 }
 
 // 起一个命令行 AI：提示词从 stdin 进（Windows 的命令行放不下这么长），输出一行一个 JSON，交给 onLine；
@@ -849,8 +1152,8 @@ function errorCode(msg) {
   const s = String(msg ?? '');
   // agy 在无头模式下碰了要问才能做的事（比如读别处的文件），被自动拒绝，整轮结束
   if (/auto-denied|cannot prompt for/i.test(s)) return 'denied';
-  if (/not recognized as a known model|unknown model|invalid model/i.test(s)) return 'bad_model';
-  if (/not logged in|log ?in|\/login|auth|credential|api key|401/i.test(s)) return 'session_expired';
+  if (/not recognized as a known model|unknown model|invalid model|invalid_model_request|reasoning level is required/i.test(s)) return 'bad_model';
+  if (/not logged in|log ?in|\/login|auth|credential|api key|unauthorized|401/i.test(s)) return 'session_expired';
   // 连不上 AI 的服务器：多半是网络或代理
   if (/ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|Unable to connect|fetch failed|network|socket hang up|timed? ?out/i.test(s)) return 'network';
   if (/rate.?limit|usage limit|limit reached|overloaded|RESOURCE_EXHAUSTED|quota|429|529/i.test(s)) return 'rate_limited';

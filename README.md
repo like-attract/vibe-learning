@@ -1,12 +1,43 @@
-# Vibe Learning
+# Vibe Learning（Windows + ZCode 适配版）
 
-> 本仓库基于上游 [Tasihi89/vibe-learning](https://github.com/Tasihi89/vibe-learning) 二次演进，现已升级为 **Antigravity 图形客户端原生内联插件（[`plugin-inline/`](plugin-inline/)）**——直接在对话区里边讲边画交互卡片，**不再依赖独立浏览器或侧边栏浏览器**，也不需要在后台另起命令行 AI 进程。
+> 本仓库基于 [Tasihi89/vibe-learning](https://github.com/Tasihi89/vibe-learning) 与 [kykouuz/vibe-learning](https://github.com/kykouuz/vibe-learning) 二次适配：新增对 **Windows + ZCode Agent** 的原生支持（通过 `zcode app-server` 流式驱动），同时保留了对 Antigravity（`agy`）、Claude Code（`claude`）及浏览器端模型/思考力度切换的完整支持。
 
-想学什么，写一句话。AI 回答你的时候，先流式给出核心规律，紧接着在对话里画出一张交互式 SVG 图：有哪几样东西、它们怎么连、背后是哪条规律。有先后的过程会一页一页亮出来，像老师在白板上边讲边画。
+想学什么，写一句话。AI 回答你的时候，会一边讲一边把背后的道理画成一张图：有哪几样东西、它们怎么连、背后是哪条规律。看懂了图，你就能自己往下推。
+
+## Windows + ZCode 快速安装（推荐）
+
+需要 Windows 10/11，并已安装、登录 **ZCode**（或 Antigravity / Claude Code）。
+
+在 PowerShell 中运行：
+
+```powershell
+irm https://raw.githubusercontent.com/like-attract/vibe-learning/main/install.ps1 | iex
+```
+
+或从本地克隆后直接安装：
+
+```powershell
+git clone https://github.com/like-attract/vibe-learning.git
+cd vibe-learning
+Get-Content -Raw -Encoding UTF8 install.ps1 | iex
+```
+
+安装脚本会自动：
+1. 检测本机的 ZCode（`zcode` / ZCode 桌面端内置 `zcode.cjs`）、Antigravity（`agy`）或 Claude Code（`claude`）；
+2. 将程序与 `SKILL.md` 安装到 `~\.agents\skills\vibe-learning\`（ZCode / Claude Code / Codex 可直接通过 `/vibe-learning` 或自然语言唤起）；
+3. 检查 Node.js 18+（若无则隔离安装到 `~\.vibe-learning\_node\`）；
+4. 在桌面和开始菜单创建「Vibe Learning」快捷方式，并启动本地服务（`http://127.0.0.1:4178`）打开首页。
+
+### ZCode 适配特性
+
+- **零额外 API Key**：直接复用你本机 ZCode 已配置好的模型供应商与账号额度；
+- **流式讲解与工具状态实时回传**：通过 `zcode app-server` 协议流式输出，支持在首页和学习页右上角直接切换 ZCode 中的任意可用模型与思考力度（`disabled` / `low` / `medium` / `high` / `xhigh` / `max`）；
+- **安全边界隔离**：提问默认以项目目录和参考资料目录为工作区，不暴露命令行工具（`toolAllowlist` 白名单限制，禁止 `Bash` 等命令执行）；
+- **可切换后端**：可在 `~\.vibe-learning\settings.json` 中设置 `"agent": "zcode"`、`"agy"` 或 `"claude"`，也可通过环境变量 `VIBE_LEARNING_ZCODE` 指定自定义 `zcode.cjs` 路径。
 
 ---
 
-## 核心能力（Antigravity 对话内联版）
+## 原版说明：Antigravity 对话内联插件（`plugin-inline/`）
 
 - **直接在对话区看交互式步进图**：不用切出 Antigravity 到浏览器；支持「上一步 / 下一步 / 键盘左右键」逐页展开，也支持一键切到 **「看全图」**，以及 **点击放大灯箱** 细看细节，自动适配 Antigravity 浅色与深色主题。
 - **极简顶栏 + 一键折叠**：看懂后点顶栏「折叠」把整张卡片收成一行，长对话保持清爽。

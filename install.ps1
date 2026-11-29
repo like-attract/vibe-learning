@@ -1,21 +1,20 @@
 # Vibe Learning：在 Windows 上安装，或者更新到最新。
 #
-#   irm https://raw.githubusercontent.com/kykouuz/vibe-learning/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/like-attract/vibe-learning/main/install.ps1 | iex
 #
 # 本地已经有这个文件时：Get-Content -Raw -Encoding UTF8 install.ps1 | iex
 # （文件不带 BOM：带了 irm | iex 会把第一行认错；Windows PowerShell 5.1 用 -File 运行会把中文读成乱码，所以别用 -File）
 #
 # 做的事：
-#   1. 确认这台电脑上装了 Antigravity 的命令行（agy）或 Claude Code（claude）
-#   2. 把程序放到 ~\.gemini\config\plugins\vibe-learning\skills\vibe-learning\（setup.mjs 会把它登记成 Antigravity 插件，
-#      在 Antigravity 里说「打开 Vibe Learning」就能用）
+#   1. 确认这台电脑上装了 ZCode、Antigravity（agy）或 Claude Code（claude）
+#   2. 把程序放到 ~\.agents\skills\vibe-learning\（ZCode / Claude Code / Codex 会自动识别其中的 SKILL.md）
 #   3. 找一个 18 版以上的 Node；没有就下载官方的一份，只放在 ~\.vibe-learning\_node\，不动系统
 #   4. 运行 setup.mjs：桌面和开始菜单放 Vibe Learning 快捷方式、打开首页
 # 学习记录在 ~\.vibe-learning\，更新时不动。不需要管理员权限。
 #
 # 测试用的环境变量（平时不用）：VIBE_LEARNING_SOURCE（从本地文件夹装，不下载）、VIBE_LEARNING_DIR（装到哪）、
 # VIBE_LEARNING_HOME（数据目录）、VIBE_LEARNING_APP_DIR、VIBE_LEARNING_DESKTOP、VIBE_LEARNING_NO_OPEN、
-# VIBE_LEARNING_GEMINI_CONFIG、VIBE_LEARNING_NODE_DOWNLOAD
+# VIBE_LEARNING_GEMINI_CONFIG、VIBE_LEARNING_NODE_DOWNLOAD、VIBE_LEARNING_ZCODE
 
 # 整个脚本包在函数里：用 irm … | iex 运行时，出错只结束这个函数，不关掉用户的 PowerShell 窗口
 function Install-VibeLearning {
@@ -24,9 +23,9 @@ function Install-VibeLearning {
   try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-  $Repo = 'kykouuz/vibe-learning'
+  $Repo = 'like-attract/vibe-learning'
   $Branch = 'main'
-  $Dir = if ($env:VIBE_LEARNING_DIR) { $env:VIBE_LEARNING_DIR } else { Join-Path $HOME '.gemini\config\plugins\vibe-learning\skills\vibe-learning' }
+  $Dir = if ($env:VIBE_LEARNING_DIR) { $env:VIBE_LEARNING_DIR } else { Join-Path $HOME '.agents\skills\vibe-learning' }
   $Data = if ($env:VIBE_LEARNING_HOME) { $env:VIBE_LEARNING_HOME } else { Join-Path $HOME '.vibe-learning' }
   $NodeMajor = 22
 
@@ -41,15 +40,25 @@ function Install-VibeLearning {
   }
 
   # ---------- 1. 命令行 AI ----------
-  Step '检查 Antigravity / Claude Code'
+  Step '检查 ZCode / Antigravity / Claude Code'
+  $zcode = (Get-Command zcode -ErrorAction SilentlyContinue).Source
+  if (-not $zcode) {
+    foreach ($c in @(
+      $env:VIBE_LEARNING_ZCODE,
+      (Join-Path $env:ProgramFiles 'ZCode\resources\glm\zcode.cjs'),
+      'D:\Program Files\ZCode\resources\glm\zcode.cjs',
+      (Join-Path $env:LOCALAPPDATA 'Programs\ZCode\resources\glm\zcode.cjs'),
+      (Join-Path $env:LOCALAPPDATA 'ZCode\resources\glm\zcode.cjs')
+    )) { if (-not $zcode -and $c -and (Test-Path $c)) { $zcode = $c } }
+  }
   $agy = (Get-Command agy -ErrorAction SilentlyContinue).Source
   if (-not $agy) { $c = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'; if (Test-Path $c) { $agy = $c } }
   $claude = (Get-Command claude -ErrorAction SilentlyContinue).Source
   if (-not $claude) { foreach ($c in @((Join-Path $HOME '.local\bin\claude.exe'), (Join-Path $env:APPDATA 'npm\claude.cmd'))) { if (-not $claude -and (Test-Path $c)) { $claude = $c } } }
-  if (-not $agy -and -not $claude) {
-    Fail '这台电脑上找不到 Antigravity 的命令行（agy），也找不到 Claude Code（claude）。先装好其中一个并登录，再运行一次。装 agy：在 PowerShell 里运行 irm https://antigravity.google/cli/install.ps1 | iex'
+  if (-not $zcode -and -not $agy -and -not $claude) {
+    Fail '这台电脑上找不到 ZCode、Antigravity（agy）或 Claude Code（claude）。先装好其中一个并登录，再运行一次。'
   }
-  foreach ($c in @($agy, $claude)) { if ($c) { Write-Host "  找到了：$c" } }
+  foreach ($c in @($zcode, $agy, $claude)) { if ($c) { Write-Host "  找到了：$c" } }
 
   # ---------- 2. 程序 ----------
   Step '下载 Vibe Learning'

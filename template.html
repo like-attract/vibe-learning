@@ -616,17 +616,17 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const KINDS = { draw: '图', steps: '一步步的图', tree: '组成', web: '关系', flow: '流程', compare: '对比', cause: '因果', analogy: '类比', layers: '分层', instance: '实物', timeline: '历史', scale: '尺度', formula: '公式' };
   const REL = { contains: '包含', partOf: '属于', isa: '是一种', kind: '它的一种', needs: '依赖', usedBy: '被依赖', causes: '导致', because: '起因', contrast: '对比', extends: '延伸', example: '例子' };
   // 回答用的是哪个 AI，服务在 api/rev 里告诉页面（S.agent），出错时说对名字
-  const AIS = { agy: { name: 'Antigravity', app: 'Antigravity', cmd: 'agy' }, claude: { name: 'Claude', app: 'Claude Code', cmd: 'claude' } };
+  const AIS = { zcode: { name: 'ZCode', app: 'ZCode', cmd: 'zcode' }, agy: { name: 'Antigravity', app: 'Antigravity', cmd: 'agy' }, claude: { name: 'Claude', app: 'Claude Code', cmd: 'claude' } };
   const ERR = {
-    no_cli: (a) => `这台电脑上找不到 ${a.cmd} 命令。装好 ${a.app} 后，重新打开学习页。`,
-    service_down: '连不上本机服务，它可能关了。点一下 Vibe Learning 图标，或者在 Antigravity、Claude Code 里说「打开 Vibe Learning」，再回来问。',
+    no_cli: (a) => `这台电脑上找不到 ${a.cmd}。装好 ${a.app} 后，重新打开学习页。`,
+    service_down: '连不上本机服务，它可能关了。点一下 Vibe Learning 图标，或者在 ZCode、Antigravity、Claude Code 里说「打开 Vibe Learning」，再回来问。',
     rate_limited: (a) => `${a.name} 现在太忙，或者你的用量到上限了。过一会儿再试。`,
-    session_expired: (a) => `${a.app} 没有登录。在终端运行 ${a.cmd} 登录一次，再回来问。`,
+    session_expired: (a) => `${a.app} 没有登录或未配好模型凭据。先在 ${a.app} 里完成登录后，再回来问。`,
     prompt_too_large: '这次带的材料太长了。换个更具体的问题试试。',
-    network: (a) => `连不上 ${a.name}。先看看终端里的 ${a.app} 能不能用；上网要开代理的话，打开代理再问一次。`,
-    denied: 'AI 想读这个项目以外的文件，被挡住了，这次回答停了。换个问法再问一次；想让它读你电脑上别的文件，在 Antigravity 或 Claude Code 里说「让 Vibe Learning 能读我电脑上的文件」。',
-    bad_model: '设置里指定的模型用不了。打开数据目录的 settings.json，改成能用的模型（终端里运行 agy models 能看到），或者删掉 model 这一项。',
-    upstream_error: '连接中断了。再问一次试试。',
+    network: (a) => `连不上 ${a.name}。先看看 ${a.app} 自己能不能正常对话；上网要开代理的话，打开代理再问一次。`,
+    denied: 'AI 想读这个项目以外的文件，被挡住了，这次回答停了。换个问法再问一次；想让它读你电脑上别的文件，在 ZCode、Antigravity 或 Claude Code 里说「让 Vibe Learning 能读我电脑上的文件」。',
+    bad_model: '当前模型不可用或思考力度不匹配。请在右上角切换其他模型，或删掉数据目录 settings.json 里的 model 这一项。',
+    upstream_error: '连接中断了，或当前模型服务暂时不可用。切换其他模型或再问一次试试。',
   };
   const errText = (code) => {
     const e = ERR[code] || ERR.upstream_error;
@@ -2341,7 +2341,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
 
   // 模型与思考力度：顶栏右侧两个联动下拉，左边只选模型，右边按该模型支持的思考力度展示；切完存进 settings.json，下次提问生效
-  const EFFORT_LABEL = { low: '思考：低', medium: '思考：中', high: '思考：高', xhigh: '思考：极高' };
+  const EFFORT_LABEL = { disabled: '思考：关', low: '思考：低', medium: '思考：中', high: '思考：高', xhigh: '思考：极高', max: '思考：最高' };
   let aiCfg = null;
   function findModelGroup(cfg, rawModel) {
     const ms = arr(cfg && cfg.models);
@@ -2367,8 +2367,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (!es.length) { efEl.hidden = true; efEl.innerHTML = ''; return; }
     efEl.hidden = false;
     efEl.innerHTML = es.map((e) => '<option value="' + esc(e) + '">' + esc(EFFORT_LABEL[e] || e) + '</option>').join('');
-    const want = preferred || efEl.value || aiCfg.effort || aiCfg.defaultEffort || 'medium';
-    efEl.value = es.includes(want) ? want : (es.includes('medium') ? 'medium' : es[0]);
+    const want = preferred || efEl.value || (cur && cur.defaultEffort) || aiCfg.effort || aiCfg.defaultEffort || 'medium';
+    efEl.value = es.includes(want) ? want : (cur && cur.defaultEffort && es.includes(cur.defaultEffort) ? cur.defaultEffort : (es.includes('high') ? 'high' : (es.includes('medium') ? 'medium' : es[0])));
   }
   function fillSettings(cfg) {
     if (!cfg) return;

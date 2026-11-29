@@ -27,6 +27,23 @@ if (!WIN && process.platform !== 'darwin') {
 }
 
 // 1. 命令行 AI：和 serve.mjs 一样，先找 PATH，再找常见的安装位置
+function findZcode() {
+  const envPath = process.env.VIBE_LEARNING_ZCODE;
+  if (envPath && fs.existsSync(envPath)) return envPath;
+  const home = os.homedir();
+  const cands = WIN
+    ? [
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'ZCode', 'resources', 'glm', 'zcode.cjs'),
+        'D:\\Program Files\\ZCode\\resources\\glm\\zcode.cjs',
+        path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs', 'ZCode', 'resources', 'glm', 'zcode.cjs'),
+        path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'ZCode', 'resources', 'glm', 'zcode.cjs'),
+      ]
+    : ['/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs', path.join(home, 'Applications', 'ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs')];
+  for (const p of cands) {
+    try { if (fs.statSync(p).isFile()) return p; } catch { /* 没有 */ }
+  }
+  return '';
+}
 function findCli(name) {
   const home = os.homedir();
   const exts = WIN ? String(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : [''];
@@ -40,21 +57,30 @@ function findCli(name) {
       try { if (fs.statSync(f).isFile()) return f; } catch { /* 没有 */ }
     }
   }
+  if (name === 'zcode') return findZcode();
   return '';
 }
 const quiet = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, windowsHide: true };
+const zcode = findCli('zcode');
 const agy = WIN ? findCli('agy') : '';
 const claude = findCli('claude');
 const want = String(process.env.VIBE_LEARNING_AGENT || '').toLowerCase();
-const agent = want === 'claude' && claude ? 'claude' : want === 'agy' && agy ? 'agy' : agy ? 'agy' : claude ? 'claude' : '';
+const agent = want === 'zcode' && zcode ? 'zcode'
+  : want === 'claude' && claude ? 'claude'
+  : want === 'agy' && agy ? 'agy'
+  : WIN
+    ? (zcode ? 'zcode' : agy ? 'agy' : claude ? 'claude' : '')
+    : (claude ? 'claude' : zcode ? 'zcode' : agy ? 'agy' : '');
 if (!agent) {
   console.error(WIN
-    ? '找不到 Antigravity 的命令行（agy），也找不到 Claude Code（claude）。先装好其中一个并登录，再运行一次。'
-    : '找不到 Claude Code（claude 命令）。先装好它并登录，再运行一次。');
+    ? '找不到 ZCode、Antigravity（agy）或 Claude Code（claude）。先装好其中一个并登录，再运行一次。'
+    : '找不到 Claude Code（claude）或 ZCode。先装好其中一个并登录，再运行一次。');
   process.exit(1);
 }
-const APPNAME = agent === 'agy' ? 'Antigravity' : 'Claude Code';
-if (agent === 'agy') {
+const APPNAME = agent === 'zcode' ? 'ZCode' : agent === 'agy' ? 'Antigravity' : 'Claude Code';
+if (agent === 'zcode') {
+  console.log(`已检测到 ZCode：${zcode}`);
+} else if (agent === 'agy') {
   // 没登录时 agy models 会报错
   try { execFileSync(agy, ['models'], quiet); } catch (e) {
     notes.push(/auth|log ?in|credential/i.test(String(e.stderr ?? '') + String(e.stdout ?? ''))
@@ -113,13 +139,13 @@ if (!process.env.VIBE_LEARNING_NO_OPEN) {
 }
 
 // 4. 用法
-const say = WIN ? '在 Antigravity 或 Claude Code 里说' : '在 Claude Code 里说';
+const say = WIN ? '在 ZCode、Antigravity 或 Claude Code 里说' : '在 ZCode 或 Claude Code 里说';
 console.log(`
 ✓ Vibe Learning 装好了。${up ? '浏览器里已经打开了首页。' : ''}
 
 以后怎么打开
   · 点桌面上的「${NAME}」${WIN ? '（开始菜单里也有）' : '（「应用程序」里也有，可以拖到程序坞）'}
-  · 或者${say}「打开 Vibe Learning」${WIN ? '' : '，或者打 /vibe-learning'}
+  · 或者${say}「打开 Vibe Learning」（或打 /vibe-learning）
 
 怎么用
   1. 在首页写一句想学的东西，按回车。AI 一边讲一边画图；有先后的事，图会分几页，点「下一步」往下翻。
@@ -137,11 +163,12 @@ function writable(dir) {
   try { fs.accessSync(dir, fs.constants.W_OK); return true; } catch { return false; }
 }
 
-// 程序装在 Antigravity 的插件文件夹里（<插件>/skills/vibe-learning/）：写好插件的说明和图标，在 Antigravity 的 config.json 里登记打开。
-// 这样在 Antigravity 里说「打开 Vibe Learning」「我想学 X」就会用上 SKILL.md
+// 仅当装在 Antigravity 的插件文件夹里（.../plugins/<插件>/skills/vibe-learning/）时才写入 plugin.json 与 config.json；
+// 若装在 ~/.agents/skills/vibe-learning 或 ~/.zcode/skills/vibe-learning，ZCode / Claude Code / Codex 会直接按 SKILL.md 识别。
 function registerPlugin() {
   if (path.basename(path.dirname(HERE)) !== 'skills') return;
   const plugin = path.dirname(path.dirname(HERE));
+  if (path.basename(path.dirname(plugin)) !== 'plugins') return;
   const name = path.basename(plugin);
   try {
     const meta = JSON.parse(fs.readFileSync(path.join(HERE, 'win', 'plugin.json'), 'utf8'));

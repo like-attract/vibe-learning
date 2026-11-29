@@ -22,7 +22,7 @@ const vbs = (s) => '"' + String(s).replaceAll('"', '""') + '"';
 const launcher = path.join(DATA, 'launch.vbs');
 const log = path.join(DATA, 'launch.log');
 const command = `cmd /d /c ""${process.execPath}" "${path.join(ROOT, 'serve.mjs')}" >> "${log}" 2>&1"`;
-const env = ['VIBE_LEARNING_HOME', 'VIBE_LEARNING_PORT', 'VIBE_LEARNING_AGENT'].filter((k) => process.env[k]);
+const env = ['VIBE_LEARNING_HOME', 'VIBE_LEARNING_PORT', 'VIBE_LEARNING_AGENT', 'VIBE_LEARNING_ZCODE', 'VIBE_LEARNING_MODEL', 'VIBE_LEARNING_EFFORT'].filter((k) => process.env[k]);
 fs.writeFileSync(launcher, '\ufeff' + [
   "' Vibe Learning：桌面快捷方式运行它。不弹黑框地运行 node serve.mjs，服务没开就在后台开起来，再在浏览器里打开首页。",
   "' 由 win/make-shortcut.mjs 生成，程序挪了地方就再运行一次 node setup.mjs",
