@@ -140,6 +140,7 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
 
 <main class="home" id="home">
   <div class="home-top">
+    <button type="button" class="theme-btn" id="quit-btn" title="立即关闭后台服务" hidden>关闭服务</button>
     <button type="button" class="theme-btn" id="theme-btn" title="切换暗色 / 亮色 / 跟随系统主题"></button>
   </div>
   <header class="course-head" id="course-head" hidden></header>
@@ -429,6 +430,24 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
     try { localStorage.setItem('vl-theme', next); } catch {}
     applyTheme(next);
   });
+
+  // 存活长连接：只要还有任何一个 Vibe Learning 标签页开着，服务就在线；全关后服务 10 秒内自动退出
+  if (location.protocol !== 'file:') {
+    const es = new EventSource('/api/live');
+    window.addEventListener('pagehide', () => es.close());
+    const qb = $('quit-btn');
+    qb.hidden = false;
+    qb.addEventListener('click', async () => {
+      qb.disabled = true;
+      try {
+        es.close();
+        await fetch('/api/shutdown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        say('后台服务已关闭，直接关掉本页即可。');
+      } catch {
+        say('服务可能已经关闭了。');
+      }
+    });
+  }
 
   // 写了一句话：开一个新项目，跳进去，让它回答这句话
   let busy = false;

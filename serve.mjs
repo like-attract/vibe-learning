@@ -41,6 +41,14 @@ const MAX_FILE = 512 * 1024;
 const DEFAULT_LEARNER = '没有特别说明。当他从零学起：讲真概念、真术语，每个术语紧跟一句大白话；图上的字写成完整的话，不用暗号式的缩写。';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// ---------- 浏览器存活感知：所有学习页关掉后 10 秒自动退出，不留常驻进程 ----------
+const LIVE_CLIENTS = new Set();
+let hadLiveClient = false;
+let idleTimer = null;
+let serverShutdown = null;
+const KEEP_ALIVE = process.env.VIBE_LEARNING_KEEP_ALIVE === '1';
+const IDLE_EXIT_MS = Number(process.env.VIBE_LEARNING_IDLE_EXIT_MS) || 10_000;
+
 const cmd = process.argv[2] ?? '';
 if (cmd === 'run') serve();
 else if (cmd === 'stop') await stop();
@@ -105,6 +113,36 @@ async function stop(quiet) {
   if (!quiet) console.log('服务已关闭。');
 }
 
+function activeRunsCount() {
+  let n = 0;
+  for (const set of RUNS.values()) n += set.size;
+  return n;
+}
+
+function scheduleIdleCheck() {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  if (KEEP_ALIVE || !hadLiveClient || LIVE_CLIENTS.size > 0 || !serverShutdown) return;
+  const waitMs = activeRunsCount() > 0 ? Math.max(IDLE_EXIT_MS, 20_000) : IDLE_EXIT_MS;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (LIVE_CLIENTS.size > 0) return;
+    if (activeRunsCount() > 0) {
+      // 若还有后台开题任务正在收尾，多等一次宽限；再超时就一起清理退出
+      idleTimer = setTimeout(() => {
+        if (LIVE_CLIENTS.size === 0 && serverShutdown) {
+          console.log(`${new Date().toISOString()} 所有学习页已关闭，服务自动退出`);
+          serverShutdown();
+        }
+      }, 20_000);
+      idleTimer.unref();
+      return;
+    }
+    console.log(`${new Date().toISOString()} 所有学习页已关闭，服务自动退出`);
+    serverShutdown();
+  }, waitMs);
+  idleTimer.unref();
+}
+
 // ---------- 服务 ----------
 function serve() {
   const server = http.createServer((req, res) => {
@@ -124,13 +162,20 @@ function serve() {
     if (agent === 'zcode') listZcodeModels().catch(() => {});
     else if (agent === 'agy') listAgyModels().catch(() => {});
   });
+  let closing = false;
   const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    for (const c of LIVE_CLIENTS) { try { c.end(); } catch { /* 已关闭 */ } }
+    LIVE_CLIENTS.clear();
     server.close();
     const tasks = [];
     for (const set of RUNS.values()) for (const run of set) tasks.push(run.kill().catch(() => {}));
     Promise.all(tasks).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 2500).unref();
   };
+  serverShutdown = shutdown;
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
@@ -158,6 +203,27 @@ async function handle(req, res) {
     return html(res, homePage(id));
   }
   if (parts[0] === 'api') {
+    if (req.method === 'GET' && parts[1] === 'live') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' });
+      res.write(': ok\n\n');
+      LIVE_CLIENTS.add(res);
+      hadLiveClient = true;
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+      const hb = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* 忽略 */ } }, 25_000);
+      hb.unref();
+      const bye = () => {
+        clearInterval(hb);
+        if (LIVE_CLIENTS.delete(res)) scheduleIdleCheck();
+      };
+      req.on('close', bye);
+      res.on('close', bye);
+      return;
+    }
+    if (req.method === 'POST' && parts[1] === 'shutdown') {
+      json(res, 200, { ok: true });
+      if (serverShutdown) setTimeout(serverShutdown, 80);
+      return;
+    }
     if (req.method === 'GET' && parts[1] === 'home') return json(res, 200, homeData());
     if (req.method === 'GET' && parts[1] === 'settings') return getSettings(res);
     if (req.method === 'PUT' && parts[1] === 'settings') return putSettings(req, res);
