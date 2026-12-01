@@ -140,6 +140,40 @@ export function listModels(root) {
 const KINDS = ['draw', 'steps', 'tree', 'web', 'flow', 'compare', 'cause', 'analogy', 'layers', 'instance', 'timeline', 'scale', 'formula'];
 const WREL = ['contains', 'partOf', 'isa', 'kind', 'needs', 'usedBy', 'causes', 'because', 'contrast', 'extends', 'example'];
 
+// 解析 AI 流式输出的 JSON 行（供后台任务完成时直接落盘成 data/qa/*.json）
+export function parseBlocks(text) {
+  const src = String(text ?? '');
+  const objs = [];
+  let depth = 0;
+  let start = -1;
+  let inStr = false;
+  let escp = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (escp) escp = false;
+      else if (ch === '\\') escp = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { if (depth > 0) inStr = true; continue; }
+    if (ch === '{') { if (depth === 0) start = i; depth++; }
+    else if (ch === '}' && depth > 0) {
+      depth--;
+      if (depth === 0) { try { objs.push(JSON.parse(src.slice(start, i + 1))); } catch { /* 跳过 */ } start = -1; }
+    }
+  }
+  const blocks = [];
+  for (const o of objs) {
+    if (!o || typeof o !== 'object') continue;
+    if (o.t === 'text' && str(o.md)) blocks.push({ t: 'text', md: String(o.md) });
+    else if (o.t === 'view' && KINDS.includes(o.kind)) blocks.push(o);
+    else if (o.t === 'saved' && str(o.path)) blocks.push({ t: 'saved', path: String(o.path), note: String(o.note || '') });
+  }
+  if (!blocks.length && str(src)) blocks.push({ t: 'text', md: src.trim() });
+  return blocks;
+}
+
 export function checkTopic(dir) {
   const errors = [];
   const warnings = [];

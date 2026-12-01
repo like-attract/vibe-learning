@@ -16,7 +16,7 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HERE, SLUG, embed, renderTopic, renderShareHtml, codeRev, listTopics, listModels } from './render.mjs';
+import { HERE, SLUG, embed, renderTopic, renderShareHtml, parseBlocks, codeRev, listTopics, listModels } from './render.mjs';
 import { deployToZcodeSite, hasZcodeSiteSession } from './share-site.mjs';
 
 // 数据目录和端口：环境变量 VIBE_LEARNING_HOME、VIBE_LEARNING_PORT 可以换（VISUAL_LEARNING_* 是旧名字，也认）
@@ -117,6 +117,131 @@ function activeRunsCount() {
   let n = 0;
   for (const set of RUNS.values()) n += set.size;
   return n;
+}
+
+// ---------- 后台静默思考任务：与单个 HTTP 连接解耦，切换页面/回首页也不中断 ----------
+const JOBS = new Map();
+function newQaId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function listSlugJobs(slug) {
+  const out = [];
+  for (const j of JOBS.values()) {
+    if (j.slug !== slug) continue;
+    out.push({
+      id: j.id,
+      q: j.q,
+      thread: j.thread || '',
+      near: j.near || '',
+      anchor: j.anchor || null,
+      retell: j.retell || null,
+      status: j.status,
+      phase: j.phase,
+      text: j.text,
+      started: j.started,
+      done: j.done,
+      qaId: j.qaId || '',
+      error: j.error || '',
+      message: j.message || '',
+    });
+  }
+  return out;
+}
+function runningCountMap() {
+  const m = {};
+  for (const j of JOBS.values()) if (!j.done) m[j.slug] = (m[j.slug] || 0) + 1;
+  return m;
+}
+function emitJob(job, payload) {
+  const line = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const res of job.clients) {
+    try { if (!res.destroyed && !res.writableEnded) res.write(line); } catch { /* 忽略 */ }
+  }
+}
+function startJob(dir, slug, body) {
+  const turns = Array.isArray(body?.turns) ? body.turns.filter((t) => t && typeof t.content === 'string') : [];
+  if (!turns.length) return null;
+  const useTools = body.tools !== false;
+  if (useTools) fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+  const meta = body?.meta && typeof body.meta === 'object' ? body.meta : {};
+  const id = 'job_' + newQaId();
+  const job = {
+    id,
+    slug,
+    dir,
+    q: String(meta.q || '').trim() || '问题',
+    thread: typeof meta.thread === 'string' ? meta.thread : '',
+    near: typeof meta.near === 'string' ? meta.near : '',
+    anchor: meta.anchor && typeof meta.anchor === 'object' ? meta.anchor : null,
+    retell: meta.retell && typeof meta.retell === 'object' ? meta.retell : null,
+    text: '',
+    status: '',
+    phase: '',
+    started: Date.now(),
+    done: false,
+    stopped: false,
+    qaId: '',
+    error: '',
+    message: '',
+    clients: new Set(),
+    run: null,
+  };
+  JOBS.set(id, job);
+  const run = runAgent({
+    prompt: flatten(turns),
+    cwd: dir,
+    tools: useTools ? 'learn' : 'none',
+    onDelta: (d) => {
+      job.text += d;
+      job.status = '';
+      emitJob(job, { delta: d });
+    },
+    onStatus: (s, reset = true) => {
+      job.status = s;
+      if (reset) job.text = '';
+      emitJob(job, { status: s, reset: !!reset });
+    },
+  });
+  job.run = run;
+  run.done.then((r) => {
+    job.done = true;
+    const rawText = String(r?.text || job.text || '');
+    const blocks = parseBlocks(rawText);
+    const interrupted = !!(r?.error && r.error !== 'cancelled');
+    if (blocks.length && !job.stopped && (!r?.error || interrupted)) {
+      const qaId = newQaId();
+      const qa = {
+        id: qaId,
+        at: new Date().toISOString(),
+        q: job.q,
+        ...(job.thread ? { thread: job.thread } : {}),
+        ...(job.near ? { near: job.near } : {}),
+        ...(job.anchor ? { anchor: job.anchor } : {}),
+        ...(job.retell ? { retell: job.retell } : {}),
+        blocks,
+        ...(interrupted ? { interrupted: true } : {}),
+      };
+      writeJson(path.join(dir, 'data', 'qa', qaId + '.json'), qa);
+      job.qaId = qaId;
+    }
+    if (r?.error) {
+      job.error = r.error;
+      job.message = String(r.message || '');
+    }
+    emitJob(job, {
+      done: true,
+      qaId: job.qaId || '',
+      error: job.error || '',
+      message: job.message || '',
+      text: rawText,
+      model: r?.model || '',
+    });
+    for (const res of job.clients) { try { res.end(); } catch { /* 忽略 */ } }
+    job.clients.clear();
+    setTimeout(() => { JOBS.delete(id); }, 60_000).unref();
+    scheduleIdleCheck();
+  });
+  return job;
 }
 
 function scheduleIdleCheck() {
@@ -293,6 +418,41 @@ async function handle(req, res) {
     }
     case 'POST ask':
       return ask(req, res, dir);
+    case 'GET jobs':
+      return json(res, 200, { jobs: listSlugJobs(slug) });
+    case 'POST jobs': {
+      const body = await readBody(req, res);
+      if (body === undefined) return;
+      const active = listSlugJobs(slug).find((j) => !j.done);
+      if (active) return json(res, 409, { error: 'busy', job: active });
+      const job = startJob(dir, slug, body);
+      if (!job) return json(res, 400, { error: 'turns' });
+      return json(res, 200, { id: job.id, started: job.started });
+    }
+    case 'GET job': {
+      const id = p.get('id') || '';
+      const job = JOBS.get(id);
+      if (!job || job.slug !== slug) return json(res, 404, { error: 'not_found' });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' });
+      res.write(`data: ${JSON.stringify({ snapshot: { id: job.id, q: job.q, thread: job.thread, near: job.near, status: job.status, text: job.text, started: job.started, done: job.done, qaId: job.qaId, error: job.error, message: job.message } })}\n\n`);
+      if (job.done) { res.end(); return; }
+      job.clients.add(res);
+      const hb = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* 忽略 */ } }, 20_000);
+      hb.unref();
+      const bye = () => { clearInterval(hb); job.clients.delete(res); };
+      req.on('close', bye);
+      res.on('close', bye);
+      return;
+    }
+    case 'POST job-stop': {
+      const body = await readBody(req, res);
+      if (body === undefined) return;
+      const job = JOBS.get(String(body?.id || ''));
+      if (!job || job.slug !== slug) return json(res, 404, { error: 'not_found' });
+      job.stopped = true;
+      await job.run?.kill().catch(() => {});
+      return json(res, 200, { ok: true });
+    }
     case 'GET files':
       return json(res, 200, { files: listFiles(dir) });
     case 'GET file': {
@@ -329,7 +489,11 @@ async function handle(req, res) {
 }
 
 // 首页：学过的项目、收进来的思维模型
-const homeData = () => ({ topics: listTopics(ROOT), models: listModels(ROOT), page: codeRev() });
+const homeData = () => {
+  const rc = runningCountMap();
+  const topics = listTopics(ROOT).map((t) => (rc[t.slug] ? { ...t, running: rc[t.slug] } : t));
+  return { topics, models: listModels(ROOT), page: codeRev() };
+};
 // course：打开的是哪门课的页（没有就是首页）
 function homePage(course) {
   return fs.readFileSync(path.join(HERE, 'home.html'), 'utf8').replace('__HOME_JSON__', () => embed({ ...homeData(), ...(course ? { course } : {}) }));
@@ -543,11 +707,13 @@ function sendVideo(req, res, dir) {
   fs.createReadStream(f, { start, end }).pipe(res);
 }
 
-// 页面每两秒问一次：页面代码、项目本身（topic.json）、每份问答、资料目录各自的变化。变了的才重新取
+// 页面每两秒问一次：页面代码、项目本身（topic.json）、每份问答、资料目录、后台思考任务各自的变化
 function rev(dir) {
   const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
   const files = listFiles(dir);
-  const out = { agent: agentName(), page: codeRev(), topic: mtime(path.join(dir, 'topic.json')), files: files.length + ':' + (files[0]?.mtime ?? 0), docs: {} };
+  const slug = path.basename(dir);
+  const activeJobs = listSlugJobs(slug).filter((j) => !j.done).map((j) => ({ id: j.id, q: j.q, thread: j.thread, status: j.status, started: j.started }));
+  const out = { agent: agentName(), page: codeRev(), topic: mtime(path.join(dir, 'topic.json')), files: files.length + ':' + (files[0]?.mtime ?? 0), docs: {}, jobs: activeJobs };
   for (const col of COLS) {
     let names = [];
     try { names = fs.readdirSync(path.join(dir, 'data', col)); } catch { continue; }
@@ -1060,6 +1226,8 @@ function startZcode(file, { prompt, cwd, tools, onDelta = () => {}, onStatus = (
   };
 
   const seenTools = new Set();
+  let reasoningChars = 0;
+  let lastReasoningReport = 0;
   child.on('error', (e) => finish({ error: e.code === 'ENOENT' ? 'no_cli' : 'upstream_error', message: e.message, text: st.text }));
   child.stderr.on('data', (b) => { st.stderr = (st.stderr + b).slice(-4000); });
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -1077,11 +1245,18 @@ function startZcode(file, { prompt, cwd, tools, onDelta = () => {}, onStatus = (
       if (p.kind === 'text_delta' && typeof p.delta === 'string') {
         st.text += p.delta;
         if (!st.over) onDelta(p.delta);
+      } else if (p.kind === 'reasoning_delta' && typeof p.delta === 'string') {
+        reasoningChars += p.delta.length;
+        const now = Date.now();
+        if (!st.over && !st.text && now - lastReasoningReport > 1200) {
+          lastReasoningReport = now;
+          onStatus(`在思考（已想 ${reasoningChars} 字）`, false);
+        }
       } else if ((p.kind === 'tool_call' || p.kind === 'started') && p.toolName && !seenTools.has(p.toolCallId)) {
         if (p.toolCallId) seenTools.add(p.toolCallId);
         st.text = '';
         trace(`工具 ${p.toolName}`);
-        if (!st.over) onStatus(toolStatus(p.toolName, p.input));
+        if (!st.over) onStatus(toolStatus(p.toolName, p.input), true);
       } else if (typeof p.response === 'string' && p.response.trim()) {
         st.finalText = p.response;
       }

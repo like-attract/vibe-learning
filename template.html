@@ -492,10 +492,12 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
 
 /* formula：公式 */
 .fm { overflow-x: auto; font-size: 1.15em; padding: 6px 0; text-align: center; }
-.fm-parts { margin: 0; display: grid; gap: 4px; font-size: 14px; }
-.fm-parts div { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; }
-.fm-parts dt { text-align: right; font-family: var(--f-mono); }
-.fm-parts dd { margin: 0; color: var(--ink-2); }
+.fm-parts { margin: 4px 0 0; display: grid; gap: 6px; font-size: 14px; }
+.fm-parts div { display: grid; grid-template-columns: minmax(48px, max-content) minmax(0, 1fr); gap: 6px 14px; align-items: baseline; }
+.fm-parts dt { text-align: right; font-family: var(--f-body); }
+.fm-parts dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; max-width: 100%; }
+.md .katex, .fm-parts .katex, .v-bottom .katex { font-size: 1.04em; }
 
 /* ---------- 课程：一集一页。预习、学、复习三段，每一块是一个白框；时间能点，点了视频跳过去 ---------- */
 .lesson-head { padding: calc(4vh / var(--z)) 0 6px; }
@@ -691,12 +693,74 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       else if (/url\(\s*['"]?(?!#)/i.test(v)) data.keepAttr = false;
     });
   }
+  function stripMathDelims(s) {
+    let t = String(s == null ? '' : s).trim();
+    if (t.startsWith('$$') && t.endsWith('$$') && t.length >= 4) return t.slice(2, -2).trim();
+    if (t.startsWith('\\[') && t.endsWith('\\]') && t.length >= 4) return t.slice(2, -2).trim();
+    if (t.startsWith('\\(') && t.endsWith('\\)') && t.length >= 4) return t.slice(2, -2).trim();
+    if (t.startsWith('$') && t.endsWith('$') && t.length >= 2 && !t.slice(1, -1).includes('$')) return t.slice(1, -1).trim();
+    return t;
+  }
+  function renderTex(tex, displayMode) {
+    const src = String(tex == null ? '' : tex).trim();
+    if (!src) return '';
+    if (window.katex) {
+      try { return katex.renderToString(src, { throwOnError: false, displayMode: !!displayMode }); } catch { /* 用原文 */ }
+    }
+    return '<code>' + esc(src) + '</code>';
+  }
+  function renderSym(sym) {
+    const raw = String(sym == null ? '' : sym).trim();
+    if (!raw) return '';
+    if (/[\u4e00-\u9fff]/.test(raw) && !/[\\^_{}$]/.test(raw)) return esc(raw);
+    return renderTex(stripMathDelims(raw), false);
+  }
+  function mdInline(src) {
+    const text = String(src == null ? '' : src);
+    const re = /\\\(([^\n]+?)\\\)|(?<!\\)\$(?!\s)([^$\n]+?)(?<!\s|\\)\$(?!\d)/g;
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) out += esc(text.slice(last, m.index));
+      out += renderTex(m[1] != null ? m[1] : m[2], false);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out += esc(text.slice(last));
+    return out;
+  }
   function md(src) {
     const text = String(src == null ? '' : src);
     if (window.marked && window.DOMPurify) {
-      try { return DOMPurify.sanitize(marked.parse(text, { breaks: true, gfm: true })); } catch { /* 退回纯文本 */ }
+      try {
+        const codes = [];
+        const maths = [];
+        // 1. 先保护代码块与行内代码，避免把代码里的 $ 当公式解析
+        let work = text.replace(/(`{3,}|~{3,})[\s\S]*?\1|`[^`\n]+`/g, (m) => {
+          const i = codes.length;
+          codes.push(m);
+          return 'XVLCODE' + i + 'ENDX';
+        });
+        // 2. 提取块级公式（$$...$$ / \[...\]）与行内公式（\(...\) / $...$），防止 marked 吞掉 _ 和 \\
+        work = work.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|(?<!\\)\$(?!\s)([^$\n]+?)(?<!\s|\\)\$(?!\d)/g, (_, d1, d2, i1, i2) => {
+          const i = maths.length;
+          maths.push({ tex: (d1 ?? d2 ?? i1 ?? i2).trim(), display: d1 != null || d2 != null });
+          return 'XVLMATH' + i + 'ENDX';
+        });
+        // 3. 还原代码片段后交给 marked + DOMPurify
+        work = work.replace(/XVLCODE(\d+)ENDX/g, (_, k) => codes[+k]);
+        let html = DOMPurify.sanitize(marked.parse(work, { breaks: true, gfm: true }));
+        // 4. 用 KaTeX 替换回渲染好的公式 HTML
+        if (maths.length) {
+          html = html.replace(/XVLMATH(\d+)ENDX/g, (_, k) => {
+            const item = maths[+k];
+            return item ? renderTex(item.tex, item.display) : '';
+          });
+        }
+        return html;
+      } catch { /* 退回纯文本 */ }
     }
-    return text.split(/\n{2,}/).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('');
+    return text.split(/\n{2,}/).map((p) => '<p>' + mdInline(p).replace(/\n/g, '<br>') + '</p>').join('');
   }
 
   // ---------- 状态 ----------
@@ -810,7 +874,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
         const marks = arr(v.marks).filter((m) => Number.isInteger(m.line));
         const at = new Map(marks.map((m, i) => [m.line, i + 1]));
         return '<div class="in-code"><pre>' + lines.map((ln, i) => '<span class="in-l' + (at.has(i + 1) ? ' mk' : '') + '"><i>' + (i + 1) + '</i>' + esc(ln) + (at.has(i + 1) ? '<em>' + at.get(i + 1) + '</em>' : '') + '</span>').join('') + '</pre></div>' +
-          (marks.length ? '<ol class="in-notes">' + marks.map((m) => '<li>第 ' + m.line + ' 行：' + esc(m.note) + '</li>').join('') + '</ol>' : '');
+          (marks.length ? '<ol class="in-notes">' + marks.map((m) => '<li>第 ' + m.line + ' 行：' + mdInline(m.note) + '</li>').join('') + '</ol>' : '');
       }
       return '<dl class="in-rows">' + arr(v.rows).slice(0, 12).map((r) => '<div><dt>' + esc(r.label) + '</dt><dd>' + esc(r.value) + '</dd></div>').join('') + '</dl>';
     },
@@ -851,11 +915,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       return '<div class="dw">' + svg + '</div>';
     },
     formula(v) {
-      let tex = '<code>' + esc(v.tex) + '</code>';
-      if (window.katex) { try { tex = katex.renderToString(String(v.tex || ''), { throwOnError: false, displayMode: true }); } catch { /* 用原文 */ } }
+      const tex = renderTex(stripMathDelims(v.tex || ''), true);
       return '<div class="fm">' + tex + '</div>' +
-        (arr(v.parts).length ? '<dl class="fm-parts">' + arr(v.parts).map((p) => '<div><dt>' + esc(p.sym) + '</dt><dd>' + esc(p.means) + '</dd></div>').join('') + '</dl>' : '') +
-        (v.read ? '<p class="v-bottom">' + esc(v.read) + '</p>' : '');
+        (arr(v.parts).length ? '<dl class="fm-parts">' + arr(v.parts).map((p) => '<div><dt>' + renderSym(p.sym) + '</dt><dd>' + mdInline(p.means) + '</dd></div>').join('') + '</dl>' : '') +
+        (v.read ? '<p class="v-bottom">' + mdInline(v.read) + '</p>' : '');
     },
   };
   function viewHTML(v, live) {
@@ -1138,8 +1201,86 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function ready() {
     if (S.sample === undefined) { toast('正在连接本机服务，稍等一下。'); return false; }
     if (!S.sample) { toast('现在用不了网页里的 AI。点一下 Vibe Learning 图标，从它打开的页面来问。'); return false; }
-    if (S.pending) { toast('上一个问题还在回答，等它答完。'); return false; }
+    if (S.pending) { toast('上一个问题正在后台思考，可自由浏览其他页面，或点停止取消。'); return false; }
     return true;
+  }
+  function attachBackgroundJob(p, jobId) {
+    p.jobId = jobId;
+    const tick = setInterval(renderPendingStatus, 1000);
+    p.tick = tick;
+    const es = new EventSource('api/job?id=' + encodeURIComponent(jobId));
+    p.es = es;
+    const finishJob = async (end) => {
+      if (p.closed) return;
+      p.closed = true;
+      clearInterval(tick);
+      try { es.close(); } catch { /* 已关闭 */ }
+      if (S.pending === p) S.pending = null;
+      if (end && end.qaId) {
+        if (S.draft && S.draft.t === p.t) S.draft = null;
+        if (S.svc && S.svc.poll) await S.svc.poll();
+        if (end.error && end.error !== 'cancelled') toast(errText(end.error));
+        else if (S.page !== p.t) toast('后台回答已完成');
+      } else {
+        if (p.card) S.inputs[p.t] = p.q;
+        else if (!$('ask-input').value) { $('ask-input').value = p.q; autosize(); }
+        renderStream();
+        if (end && end.error && end.error !== 'cancelled') toast(errText(end.error));
+      }
+      renderComposer();
+    };
+    es.onmessage = (ev) => {
+      let m;
+      try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.snapshot) {
+        const sn = m.snapshot;
+        p.text = sn.text || '';
+        p.status = sn.status || '';
+        p.started = sn.started || p.started;
+        if (sn.done) { finishJob(sn); return; }
+        renderPending();
+        renderComposer();
+        return;
+      }
+      if (typeof m.delta === 'string') {
+        p.text += m.delta;
+        p.status = '';
+        if (!p.frame) p.frame = requestAnimationFrame(() => { p.frame = 0; if (S.pending === p) renderPending(); });
+      } else if (typeof m.status === 'string') {
+        p.status = m.status;
+        if (m.reset) { p.text = ''; renderPending(); } else renderPendingStatus();
+      } else if (m.done) {
+        finishJob(m);
+      }
+    };
+    es.onerror = () => {
+      // 若服务已保存或网络闪断，尝试轮询确认状态
+      if (S.svc && S.svc.poll) S.svc.poll();
+    };
+  }
+  function resumeJob(job) {
+    if (!job || !job.id || (S.pending && S.pending.jobId === job.id)) return;
+    const t = job.thread || '';
+    if (t && job.anchor && !S.qas.some((x) => x.thread === t)) {
+      S.draft = { t, anchor: job.anchor };
+    } else if (t && job.retell && !S.qas.some((x) => x.thread === t)) {
+      S.draft = { t, retell: job.retell };
+    }
+    const p = {
+      q: job.q || '问题',
+      t,
+      anchor: job.anchor || null,
+      retell: job.retell || null,
+      card: !!job.anchor,
+      near: job.near || null,
+      text: job.text || '',
+      status: job.status || '',
+      started: job.started || Date.now(),
+    };
+    S.pending = p;
+    renderStream(false);
+    renderComposer();
+    attachBackgroundJob(p, job.id);
   }
   // t：问在哪一页（默认是现在打开的这一页）；card：在侧栏的备注卡片里问
   async function ask(question, opt) {
@@ -1155,7 +1296,37 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     // 课程里在某一块旁边问的：回答接在那一块后面，滚过去看它
     if (p.near) { const el = $('pending'); if (el) el.closest('.qa').scrollIntoView({ block: 'start' }); }
     renderComposer();
+
+    // 优先走服务端后台任务（切页、点按钮、刷新或返回首页均不中断思考）
+    if (S.svc && S.svc.startJob) {
+      try {
+        const res = await S.svc.startJob(
+          [{ role: 'user', content: buildPrompt(question, t, p.card, p.near) }],
+          { q: question, thread: t, near: p.near || '', anchor: p.anchor, retell: p.retell }
+        );
+        if (res && res.id) {
+          attachBackgroundJob(p, res.id);
+          return;
+        }
+        if (res && res.busy && res.job) {
+          S.pending = null;
+          resumeJob(res.job);
+          toast('已有问题正在后台思考');
+          return;
+        }
+      } catch (e) {
+        S.pending = null;
+        if (p.card) S.inputs[t] = question;
+        else if (!$('ask-input').value) { $('ask-input').value = question; autosize(); }
+        renderStream();
+        renderComposer();
+        toast(errText((e && e.code) || 'service_down'));
+        return;
+      }
+    }
+
     const tick = setInterval(renderPendingStatus, 1000);
+    p.tick = tick;
     try {
       const r = await S.sample([{ role: 'user', content: buildPrompt(question, t, p.card, p.near) }], {
         signal: p.ctl.signal,
@@ -1638,6 +1809,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (f) { f.classList.remove('flash'); void f.offsetWidth; f.classList.add('flash'); }
     } else box.scrollTop = scrollMemo[S.page] != null ? scrollMemo[S.page] : S.page || (COURSE() && S.qas.some(isLesson)) ? 0 : box.scrollHeight; // 课程那一集从头看起
     layoutRail();
+    renderComposer();
   }
   window.addEventListener('popstate', (e) => {
     // 手改了地址栏里 # 后面的部分，这一步没有记录：补上
@@ -1823,12 +1995,19 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     $('btn-send').hidden = busy;
     $('btn-stop').hidden = !busy;
     $('ask-input').disabled = off;
-    // 这里只放状态（连接中、连不上、正在回答），不放操作说明
-    $('ask-status').textContent = S.sample === undefined ? '正在连接本机服务…'
-      : off ? '没连上本机服务，只能看，不能问。点一下 Vibe Learning 图标再打开。'
-      : busy ? '回答中 · ' + statusText()
-      : '';
-    $('ask-status').hidden = !$('ask-status').textContent;
+    const stEl = $('ask-status');
+    if (S.sample === undefined) {
+      stEl.textContent = '正在连接本机服务…';
+    } else if (off) {
+      stEl.textContent = '没连上本机服务，只能看，不能问。点一下 Vibe Learning 图标再打开。';
+    } else if (busy && S.pending.t !== S.page) {
+      stEl.innerHTML = '后台思考中「' + esc(short(S.pending.q, 18)) + '」 · ' + Math.round((Date.now() - S.pending.started) / 1000) + ' 秒 · <button type="button" class="linkish" data-go="' + esc(S.pending.t) + '">回到该页</button>';
+    } else if (busy) {
+      stEl.textContent = '后台思考中（切页或点其他按钮不会中断） · ' + statusText();
+    } else {
+      stEl.textContent = '';
+    }
+    stEl.hidden = !stEl.textContent;
   }
   function fit(el, max) {
     el.style.height = 'auto';
@@ -2268,7 +2447,23 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ask($('ask-input').value); }
   });
   $('ask-input').addEventListener('input', autosize);
-  $('btn-stop').addEventListener('click', () => { if (S.pending) S.pending.ctl.abort(); });
+  $('btn-stop').addEventListener('click', async () => {
+    const p = S.pending;
+    if (!p) return;
+    if (p.jobId && S.svc && S.svc.stopJob) {
+      p.closed = true;
+      clearInterval(p.tick);
+      try { if (p.es) p.es.close(); } catch { /* 已关闭 */ }
+      S.pending = null;
+      if (p.card) S.inputs[p.t] = p.q;
+      else if (!$('ask-input').value) { $('ask-input').value = p.q; autosize(); }
+      renderStream();
+      renderComposer();
+      await S.svc.stopJob(p.jobId);
+      return;
+    }
+    if (p.ctl) p.ctl.abort();
+  });
   $('btn-map').addEventListener('click', openMap);
   // 返回：开着地图就先关上地图；不然退回上一步
   $('btn-back').addEventListener('click', goBack);
@@ -2292,16 +2487,23 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   renderComposer();
 
   connectLocal().then((svc) => {
+    S.svc = svc || null;
     S.sample = svc ? svc.sample : null;
     S.db = svc ? svc.db : null;
     S.files = svc ? svc.files : null;
     if (svc) {
       let first = true;
       svc.db.collection('qa').orderBy('at').onSnapshot((s) => {
-        if (S.pending) return;
         S.qas = s.docs.map((d) => d.data()).filter((q) => q && q.id);
         if (S.draft && S.draft.retell && pageQAs(S.draft.t).length) S.draft = null;
-        if (first) { first = false; show({ qa: hashParam('q') || undefined, fig: hashParam('i') || undefined }); askFromHome(); } else renderStream();
+        if (first) {
+          first = false;
+          show({ qa: hashParam('q') || undefined, fig: hashParam('i') || undefined });
+          if (svc.initialJobs && svc.initialJobs.length) resumeJob(svc.initialJobs[0]);
+          else askFromHome();
+        } else {
+          renderStream();
+        }
       });
     }
     renderComposer();
@@ -2407,7 +2609,19 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (end.error) throw fail(end.error, { text: end.text || text, message: end.message });
       return { text: end.text || text };
     }
-    return { db, sample, files };
+    async function startJob(turns, meta) {
+      let r;
+      try { r = await fetch('api/jobs', body('POST', { turns, meta })); } catch { throw fail('service_down'); }
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 409 && j.error === 'busy') return { busy: true, job: j.job };
+      if (!r.ok || !j.id) throw fail(j.error || 'upstream_error');
+      return j;
+    }
+    async function stopJob(id) {
+      try { await call('api/job-stop', body('POST', { id })); } catch { /* 已结束 */ }
+      poll();
+    }
+    return { db, sample, files, startJob, stopJob, poll, initialJobs: arr(first.jobs) };
   }
   // 学习页的代码改了：手上没事就直接刷新，有没发出去的字就先提醒
   // 首页上写的那句话带在地址里（?ask=）：项目还是空的，就直接问它
