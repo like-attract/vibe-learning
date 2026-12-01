@@ -480,10 +480,14 @@ async function handle(req, res) {
     }
     case 'POST share-gist':
       return shareGist(dir, slug, res);
-    case 'POST share-site':
-      return deployToZcodeSite(slug, ROOT)
+    case 'POST share-site': {
+      const body = await readBody(req, res);
+      if (body === undefined) return;
+      const scope = body?.scope === 'course' ? 'course' : 'topic';
+      return deployToZcodeSite(slug, ROOT, { scope })
         .then((out) => json(res, 200, out))
         .catch((e) => json(res, e.needsZcodeSession ? 400 : 500, { error: e.code || 'site_failed', message: e.message || '发布失败', needsZcodeSession: !!e.needsZcodeSession }));
+    }
   }
   return json(res, 404, { error: 'not_found' });
 }

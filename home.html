@@ -261,11 +261,12 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
     $('ai-bar').hidden = true;
     $('models').hidden = true;
     $('course-head').hidden = false;
-    $('course-head').innerHTML = '<a class="back" href="/"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>我的学习</a>' +
+    $('course-head').innerHTML = (data.share ? '' : '<a class="back" href="/"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>我的学习</a>') +
       '<h1>' + esc(c.name) + '</h1><p>' + [c.teacher, ls.length ? ls.length + ' 集' : '', hours(ls)].filter(Boolean).map(esc).join(' · ') + '</p>';
     $('projects').hidden = false;
     $('projects').querySelector('.list-h').hidden = true;
-    $('list').innerHTML = ls.length ? ls.map((t) => '<a class="proj" href="/' + encodeURIComponent(t.slug) + '/"><small>' + esc(['第 ' + t.course.no + ' 集', t.course.duration.replace(/:\d\d$/, '')].filter(Boolean).join(' · ')) + '</small><b>' + esc(t.title.replace(/^[A-Za-z]+\d+\s+/, '')) + '</b><p>' + esc(t.scope) + '</p><span>' +
+    const epHref = (t) => (data.share ? '../../' + encodeURIComponent(t.slug) + '/' : '/' + encodeURIComponent(t.slug) + '/');
+    $('list').innerHTML = ls.length ? ls.map((t) => '<a class="proj" href="' + epHref(t) + '"><small>' + esc(['第 ' + t.course.no + ' 集', t.course.duration.replace(/:\d\d$/, '')].filter(Boolean).join(' · ')) + '</small><b>' + esc(t.title.replace(/^[A-Za-z]+\d+\s+/, '')) + '</b><p>' + esc(t.scope) + '</p><span>' +
       [t.count ? t.count + ' 个问题' : '', ago(t.at)].filter(Boolean).join(' · ') + '</span></a>').join('') : '<p class="status">这门课还没有内容。</p>';
   }
   render();
@@ -370,7 +371,7 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
     $('ai-bar').hidden = false;
   }
   async function loadSettings() {
-    if (data.course || location.protocol === 'file:') return;
+    if (data.share || data.course || location.protocol === 'file:') return;
     try {
       const r = await fetch('/api/settings', { cache: 'no-store' });
       if (r.ok) fillSettings(await r.json());
@@ -432,7 +433,7 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
   });
 
   // 存活长连接：只要还有任何一个 Vibe Learning 标签页开着，服务就在线；全关后服务 10 秒内自动退出
-  if (location.protocol !== 'file:') {
+  if (!data.share && location.protocol !== 'file:') {
     const es = new EventSource('/api/live');
     window.addEventListener('pagehide', () => es.close());
     const qb = $('quit-btn');
@@ -471,7 +472,7 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
 
   // 每隔几秒看一眼：新项目起好了标题就换上；页面代码改了，手上没在写就刷新
   async function poll() {
-    if (document.visibilityState === 'hidden' || location.protocol === 'file:') return;
+    if (data.share || document.visibilityState === 'hidden' || location.protocol === 'file:') return;
     try {
       const r = await fetch('/api/home', { cache: 'no-store' });
       const j = await r.json();

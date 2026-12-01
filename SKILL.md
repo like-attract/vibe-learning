@@ -70,10 +70,10 @@ irm https://raw.githubusercontent.com/like-attract/vibe-learning/main/install.ps
 如果用户说「把某某学习页发布到 ZCode Sites / ZCode 网页」或者页面里点分享提示需要 ZCode 会话凭证：
 1. 先说明：这会把该学习项目的问答和图表打包发布到他的公开 ZCode Sites 静态托管站点（所有分享页共用 `vibe-learning-share` 站点、按 `/<slug>/` 区分），确认后执行；
 2. 若不知道 `slug`，先查 `~/.vibe-learning/*/topic.json` 找到对应标题的 `slug`；
-3. 运行：
+3. 运行（单集不加 `--course`，整套多集课程加 `--course`）：
 
 ```
-"$NODE" "$VL/share-site.mjs" <slug>
+"$NODE" "$VL/share-site.mjs" <slug> [--course]
 ```
 
 成功会输出 `pageUrl`（例如 `https://vibe-learning-share-xxxx.zcode.site/<slug>/`），直接发给用户即可。另外，如果用户想在网页里直接一键发布，可以在 ZCode 里先运行 `"$NODE" "$VL/serve.mjs" stop` 再运行 `"$NODE" "$VL/serve.mjs"`，让后台服务继承当前 ZCode 会话的凭证。

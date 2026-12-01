@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { SLUG, renderShareHtml } from './render.mjs';
+import { SLUG, courseSlugOf, listTopics, renderCourseShareHtml, renderShareHtml } from './render.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = process.env.VIBE_LEARNING_HOME || process.env.VISUAL_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning');
@@ -68,19 +68,24 @@ function runSiteCli(cli, args, cwd) {
   });
 }
 
-function prepareStage(slug, rootDir, plugin) {
+function readJson(f) {
+  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+}
+
+function prepareStage(slug, rootDir, plugin, opts = {}) {
   const projectDir = path.join(rootDir, slug);
-  if (!SLUG.test(slug) || !fs.existsSync(path.join(projectDir, 'topic.json'))) {
+  const topic = readJson(path.join(projectDir, 'topic.json'));
+  if (!SLUG.test(slug) || !topic) {
     throw new Error(`找不到学习项目：${slug}`);
   }
-  const shareHtml = renderShareHtml(projectDir);
-  if (!shareHtml) throw new Error(`生成静态页失败：${slug}`);
+  const scope = opts.scope === 'course' && topic.course ? 'course' : 'topic';
+  const courseId = topic.course?.id || topic.course?.name || '';
+  const courseSlug = courseSlugOf(topic.course);
 
   const siteRoot = path.join(rootDir, '_site');
   const stageDir = path.join(siteRoot, 'stage');
   const distDir = path.join(stageDir, 'dist');
-  const pageDir = path.join(distDir, slug);
-  fs.mkdirSync(pageDir, { recursive: true });
+  fs.mkdirSync(distDir, { recursive: true });
 
   // 1. start.sh（严格 LF 换行，确保云端 Linux 容器正常执行）
   const startSh = [
@@ -118,12 +123,34 @@ function prepareStage(slug, rootDir, plugin) {
     ].join('\n'), 'utf8');
   }
 
-  // 4. 当前分享的学习页
-  fs.writeFileSync(path.join(pageDir, 'index.html'), shareHtml, 'utf8');
-  return { siteRoot, stageDir };
+  let episodeCount = 1;
+  if (scope === 'course' && courseId && courseSlug) {
+    const episodes = listTopics(rootDir).filter((t) => t.course && t.course.id === courseId);
+    episodeCount = episodes.length;
+    const courseDir = path.join(distDir, '_course', courseSlug);
+    fs.mkdirSync(courseDir, { recursive: true });
+    fs.writeFileSync(path.join(courseDir, 'index.html'), renderCourseShareHtml(rootDir, courseId), 'utf8');
+    const backCourseUrl = `../_course/${courseSlug}/`;
+    for (const ep of episodes) {
+      const epHtml = renderShareHtml(path.join(rootDir, ep.slug), { courseUrl: backCourseUrl });
+      if (!epHtml) continue;
+      const epDir = path.join(distDir, ep.slug);
+      fs.mkdirSync(epDir, { recursive: true });
+      fs.writeFileSync(path.join(epDir, 'index.html'), epHtml, 'utf8');
+    }
+  } else {
+    const hasCoursePage = courseSlug && fs.existsSync(path.join(distDir, '_course', courseSlug, 'index.html'));
+    const shareHtml = renderShareHtml(projectDir, hasCoursePage ? { courseUrl: `../_course/${courseSlug}/` } : {});
+    if (!shareHtml) throw new Error(`生成静态页失败：${slug}`);
+    const pageDir = path.join(distDir, slug);
+    fs.mkdirSync(pageDir, { recursive: true });
+    fs.writeFileSync(path.join(pageDir, 'index.html'), shareHtml, 'utf8');
+  }
+
+  return { siteRoot, stageDir, scope, courseSlug, episodeCount };
 }
 
-export async function deployToZcodeSite(slug, rootDir = DEFAULT_ROOT) {
+export async function deployToZcodeSite(slug, rootDir = DEFAULT_ROOT, opts = {}) {
   const plugin = findZcodeSitePlugin();
   if (!plugin) throw Object.assign(new Error('本机未找到 ZCode Sites 插件（zcode-site）。'), { code: 'NO_PLUGIN' });
   if (!hasZcodeSiteSession()) {
@@ -133,7 +160,7 @@ export async function deployToZcodeSite(slug, rootDir = DEFAULT_ROOT) {
     );
   }
 
-  const { siteRoot, stageDir } = prepareStage(slug, rootDir, plugin);
+  const { siteRoot, stageDir, scope, courseSlug, episodeCount } = prepareStage(slug, rootDir, plugin, opts);
 
   // 本地启动健康检查（若当前环境缺少 bash 则会返回 skipped，不影响云端部署）
   const chk = await runSiteCli(plugin.cli, ['check', stageDir, '--port', '13178'], siteRoot);
@@ -164,17 +191,20 @@ export async function deployToZcodeSite(slug, rootDir = DEFAULT_ROOT) {
   const res = await runSiteCli(plugin.cli, deployArgs, siteRoot);
   const siteUrl = String(res.last?.url || '').replace(/\/+$/, '');
   if (!siteUrl) throw new Error('发布完成但未返回站点地址。');
-  const pageUrl = `${siteUrl}/${encodeURIComponent(slug)}/`;
-  return { ok: true, siteId: res.last?.siteId || '', deploymentId: res.last?.deploymentId || '', siteUrl, pageUrl };
+  const episodeUrl = `${siteUrl}/${encodeURIComponent(slug)}/`;
+  const pageUrl = scope === 'course' && courseSlug ? `${siteUrl}/_course/${encodeURIComponent(courseSlug)}/` : episodeUrl;
+  return { ok: true, scope, episodeCount, siteId: res.last?.siteId || '', deploymentId: res.last?.deploymentId || '', siteUrl, pageUrl, episodeUrl };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  const slug = process.argv[2];
+  const args = process.argv.slice(2);
+  const isCourse = args.includes('--course');
+  const slug = args.find((a) => !a.startsWith('-'));
   if (!slug) {
-    console.error('用法：node share-site.mjs <slug>');
+    console.error('用法：node share-site.mjs <slug> [--course]');
     process.exit(1);
   }
-  deployToZcodeSite(slug)
+  deployToZcodeSite(slug, DEFAULT_ROOT, { scope: isCourse ? 'course' : 'topic' })
     .then((out) => console.log(JSON.stringify(out, null, 2)))
     .catch((e) => {
       console.error(JSON.stringify({ ok: false, code: e.code || 'ERROR', message: e.message, hint: e.hint || '' }, null, 2));

@@ -1715,7 +1715,11 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     renderBack();
   }
   // 课程的一集：这门课的页（每一集排在一起）
-  const courseUrl = () => { const c = COURSE(); return c && str(c.name) ? '/_course/' + encodeURIComponent(c.id || c.name) + '/' : ''; };
+  const courseUrl = () => {
+    if (window.__VL_SHARE) return window.__VL_SHARE_COURSE_URL || '';
+    const c = COURSE();
+    return c && str(c.name) ? '/_course/' + encodeURIComponent(c.id || c.name) + '/' : '';
+  };
   // 每跳一次，在浏览器历史里记一步：i 是第几步，t 是哪一页，y 是滚到哪，from 是从哪一页跳来的，pages 是前面每一步各在哪一页。
   // 「返回」和浏览器的后退都退回上一步，回到原来那一页、原来滚到的地方
   const here = () => history.state || {};
@@ -1746,18 +1750,25 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const st = here();
     if (st.i > 0 && canGo(1)) return { step: true, title: '回到跳过来之前看的地方' + (st.from != null ? '：' + pageName(st.from) : '') };
     const prev = before();
-    if (prev && !(st.i > 0)) return { prev: true, title: prev.pathname === '/' ? '回到首页' : prev.pathname.startsWith('/_course/') ? '回到这门课的每一集' : '回到进来之前看的那一页' };
+    if (prev && !(st.i > 0) && !(window.__VL_SHARE && !window.__VL_SHARE_COURSE_URL)) return { prev: true, title: prev.pathname === '/' ? '回到首页' : prev.pathname.includes('/_course/') ? '回到这门课的每一集' : '回到进来之前看的那一页' };
     if (S.page) return { up: parentOf(S.page), title: '回到' + pageName(parentOf(S.page)) };
-    return { out: courseUrl() || '/', title: courseUrl() ? '回到这门课的每一集' : '回到首页' };
+    const cu = courseUrl();
+    if (window.__VL_SHARE && !cu) return { none: true, title: '当前是独立分享页' };
+    return { out: cu || '/', title: cu ? '回到这门课的每一集' : '回到首页' };
   }
   function goBack() {
     const g = backTarget();
+    if (g.none) return;
     if (g.map) closeMap();
     else if (g.step || g.prev) history.back();
     else if (g.up != null) navigate(g.up, anchorOf(S.page) ? { note: S.page } : {});
     else location.href = g.out;
   }
-  function renderBack() { $('btn-back').title = backTarget().title; }
+  function renderBack() {
+    const g = backTarget();
+    $('btn-back').title = g.title;
+    $('btn-back').hidden = !!g.none;
+  }
   // retell：进的是一页还没说第一句的复述，它复述的是哪个回答
   function enter(t, retell) {
     S.page = t || '';
@@ -2766,28 +2777,37 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     applyTheme(next);
   });
 
-  // 分享静态结果：发布到 ZCode Sites（推荐高并发）、下载单文件离线 HTML，或通过本机 gh 发布成 Gist 链接
+  // 分享静态结果：发布到 ZCode Sites（支持单集或整套课程总链接）、下载单文件离线 HTML，或通过本机 gh 发布成 Gist 链接
   $('btn-share').addEventListener('click', () => {
     if (!S.qas.length) { toast('还没有内容可以分享。'); return; }
+    const c = COURSE();
+    const hasCourse = !!(c && str(c.name));
     $('modal-title').textContent = '分享静态页面';
     $('modal-body').innerHTML = '<div class="share-box">' +
-      '<div class="share-card"><b>方式一：发布到 ZCode Sites（推荐 · 支持多人并发）</b><p class="hint">发布到你账号下的独立静态站点（所有分享页共用同一个站点，按子路径访问，每月 100 万次请求额度）。</p><div class="row"><button type="button" class="btn primary" id="btn-share-site">发布到 ZCode Sites</button><span class="hint" id="share-site-msg"></span></div><div class="row" id="share-site-res" hidden><input class="share-url" id="share-site-url" readonly><button type="button" class="btn sm" id="btn-copy-site">复制链接</button><a class="btn sm" id="share-site-open" target="_blank" rel="noopener">打开</a></div><div class="row" id="share-site-cmd-row" hidden><input class="share-url" id="share-site-cmd" readonly><button type="button" class="btn sm" id="btn-copy-site-cmd">复制指令发给 ZCode</button></div></div>' +
+      '<div class="share-card"><b>方式一：发布到 ZCode Sites（推荐 · 支持多人并发）</b><p class="hint">发布到你账号下的独立静态站点（所有分享页共用这 1 个站点，按子路径区分，每月 100 万次请求；此前已发布的其他页面链接会继续保留）。' +
+      (hasCourse ? '<br>本页属于多集课程「' + esc(c.name) + '」，你可以只发布这一集，也可以一键发布整套课程并生成总目录链接。' : '') + '</p>' +
+      '<div class="row"><button type="button" class="btn primary" id="btn-share-site">' + (hasCourse ? '发布当前这一集' : '发布到 ZCode Sites') + '</button>' +
+      (hasCourse ? '<button type="button" class="btn" id="btn-share-course">发布整套课程（生成总链接）</button>' : '') +
+      '<span class="hint" id="share-site-msg"></span></div><div class="row" id="share-site-res" hidden><input class="share-url" id="share-site-url" readonly><button type="button" class="btn sm" id="btn-copy-site">复制链接</button><a class="btn sm" id="share-site-open" target="_blank" rel="noopener">打开</a></div><div class="row" id="share-site-cmd-row" hidden><input class="share-url" id="share-site-cmd" readonly><button type="button" class="btn sm" id="btn-copy-site-cmd">复制指令发给 ZCode</button></div></div>' +
       '<div class="share-card"><b>方式二：导出独立静态网页（.html）</b><p class="hint">将当前问答、SVG 图表、公式和交互式「地图」打包成一个零依赖 HTML 文件。发给任何人，双击即可打开并点击「地图」切换视图，也可直接部署到任意静态托管。</p><div class="row"><a class="btn" href="api/share?download=1" download>下载静态网页 (.html)</a><a class="btn" href="api/share" target="_blank" rel="noopener">新标签预览</a></div></div>' +
       '<div class="share-card"><b>方式三：生成在线静态链接（GitHub Gist · 适合少数人查看）</b><p class="hint">调用本机已登录的 GitHub CLI 创建一个公开 Gist，并生成静态预览链接（多人同时打开可能触发 GitHub API 限流）。</p><div class="row"><button type="button" class="btn" id="btn-share-gist">生成 Gist 静态链接</button><span class="hint" id="share-gist-msg"></span></div><div class="row" id="share-gist-res" hidden><input class="share-url" id="share-gist-url" readonly><button type="button" class="btn sm" id="btn-copy-gist">复制链接</button><a class="btn sm" id="share-gist-open" target="_blank" rel="noopener">打开</a></div></div>' +
       '</div>';
     $('modal').hidden = false;
 
-    $('btn-share-site').addEventListener('click', async () => {
-      const btn = $('btn-share-site'), msg = $('share-site-msg'), resBox = $('share-site-res'), cmdRow = $('share-site-cmd-row');
-      btn.disabled = true;
+    const deploySite = async (scope) => {
+      const btnOne = $('btn-share-site'), btnAll = $('btn-share-course'), msg = $('share-site-msg'), resBox = $('share-site-res'), cmdRow = $('share-site-cmd-row');
+      btnOne.disabled = true;
+      if (btnAll) btnAll.disabled = true;
       cmdRow.hidden = true;
-      msg.textContent = '正在打包并部署到 ZCode Sites（首次约需几十秒）…';
+      msg.textContent = scope === 'course' ? '正在打包整套课程并部署到 ZCode Sites…' : '正在打包并部署到 ZCode Sites…';
       try {
-        const r = await fetch('api/share-site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const r = await fetch('api/share-site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) });
         const j = await r.json();
         if (!r.ok || !j.ok) {
           if (j && j.needsZcodeSession) {
-            $('share-site-cmd').value = '把 Vibe Learning 的「' + (TOPIC.title || TOPIC.slug) + '」（slug: ' + TOPIC.slug + '）发布到 ZCode Sites';
+            $('share-site-cmd').value = scope === 'course'
+              ? '把 Vibe Learning 整套课程「' + c.name + '」（slug: ' + TOPIC.slug + '）发布到 ZCode Sites'
+              : '把 Vibe Learning 的「' + (TOPIC.title || TOPIC.slug) + '」（slug: ' + TOPIC.slug + '）发布到 ZCode Sites';
             cmdRow.hidden = false;
           }
           throw new Error((j && j.message) || '发布失败');
@@ -2795,13 +2815,18 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
         $('share-site-url').value = j.pageUrl;
         $('share-site-open').href = j.pageUrl;
         resBox.hidden = false;
-        msg.textContent = '已上线（站点：' + j.siteUrl + '）';
+        msg.textContent = scope === 'course'
+          ? '整套课程已上线（共 ' + (j.episodeCount || '') + ' 集，总入口链接如下）'
+          : '已上线（站点：' + j.siteUrl + '）';
       } catch (e) {
         msg.textContent = e && e.message ? e.message : '发布失败';
       } finally {
-        btn.disabled = false;
+        btnOne.disabled = false;
+        if (btnAll) btnAll.disabled = false;
       }
-    });
+    };
+    $('btn-share-site').addEventListener('click', () => deploySite('topic'));
+    if ($('btn-share-course')) $('btn-share-course').addEventListener('click', () => deploySite('course'));
     const copySiteBtn = $('btn-copy-site');
     if (copySiteBtn) copySiteBtn.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText($('share-site-url').value); toast('已复制 ZCode Sites 链接'); }

@@ -2,6 +2,7 @@
 // 填进 template.html；改了模板，所有项目下次打开就是新的。build.mjs、check.mjs 也用这里。
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -41,7 +42,8 @@ function inlineKatexCss() {
 }
 
 // 导出单文件离线静态页：把 vendor 脚本/样式/字体和所有 qa 数据打包进一个独立 HTML，对方打开即可看并切换地图
-export function renderShareHtml(dir) {
+// 注意：ZCode Sites 网关会在首个 </body> 前注入脚本，必须转义内联 JS 里的 </script / </body / </head / </html，并在文末显式提供 </body>
+export function renderShareHtml(dir, opts = {}) {
   const topic = readJson(path.join(dir, 'topic.json'));
   if (!topic) return null;
   const slug = path.basename(dir);
@@ -65,11 +67,12 @@ export function renderShareHtml(dir) {
   }
   const spec = fs.readFileSync(path.join(HERE, 'answer-spec.md'), 'utf8');
   let template = fs.readFileSync(path.join(HERE, 'template.html'), 'utf8');
-  const safeJs = (p) => fs.readFileSync(p, 'utf8').replace(/<\/script/gi, '<\\/script');
+  const safeJs = (p) => fs.readFileSync(p, 'utf8').replace(/<\/(script|body|head|html)/gi, '<\\/$1');
   const safeCss = inlineKatexCss().replace(/<\/style/gi, '<\\/style');
   const markedJs = safeJs(path.join(HERE, 'vendor', 'marked.min.js'));
   const purifyJs = safeJs(path.join(HERE, 'vendor', 'purify.min.js'));
   const katexJs = safeJs(path.join(HERE, 'vendor', 'katex', 'katex.min.js'));
+  const extra = opts.courseUrl ? `window.__VL_SHARE_COURSE_URL = ${embed(opts.courseUrl)};\n` : '';
 
   template = template
     .replace('<link rel="stylesheet" href="/_vendor/katex/katex.min.css">', () => `<style>${safeCss}</style>`)
@@ -79,9 +82,28 @@ export function renderShareHtml(dir) {
     .replace('__TITLE__', () => escapeHtml(topic.title || 'Vibe Learning'))
     .replace('__TOPIC_JSON__', () => embed(topic))
     .replace('__SPEC_JSON__', () => embed(spec))
-    .replace(/<script>\r?\n\(\(\) => \{/, () => `<script>\nwindow.__VL_SHARE = true;\nwindow.__VL_DATA = ${embed({ qa: qas })};\n</script>\n<script>\n(() => {`);
+    .replace(/<script>\r?\n\(\(\) => \{/, () => `<script>\nwindow.__VL_SHARE = true;\n${extra}window.__VL_DATA = ${embed({ qa: qas })};\n</script>\n<script>\n(() => {`);
 
-  return '<!DOCTYPE html>\n<html lang="zh-CN">\n' + template + '\n</html>\n';
+  return '<!DOCTYPE html>\n<html lang="zh-CN">\n' + template + '\n</body>\n</html>\n';
+}
+
+export function courseSlugOf(course) {
+  const raw = str(course?.id) ? course.id.trim() : str(course?.name) ? course.name.trim() : '';
+  if (!raw) return '';
+  if (/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(raw)) return raw;
+  return 'c-' + createHash('sha256').update(raw).digest('hex').slice(0, 10);
+}
+
+export function renderCourseShareHtml(rootDir, courseId) {
+  const topics = listTopics(rootDir).filter((t) => t.course && t.course.id === courseId);
+  const safeJs = (p) => fs.readFileSync(p, 'utf8').replace(/<\/(script|body|head|html)/gi, '<\\/$1');
+  const purifyJs = safeJs(path.join(HERE, 'vendor', 'purify.min.js'));
+  let home = fs.readFileSync(path.join(HERE, 'home.html'), 'utf8');
+  home = home
+    .replace('<script src="/_vendor/purify.min.js"></script>', () => `<script>${purifyJs}</script>`)
+    .replace('__HOME_JSON__', () => embed({ topics, models: [], page: 0, course: courseId, share: true }))
+    .replace(/<\/html>\s*$/i, '</body>\n</html>\n');
+  return home;
 }
 
 // 页面代码最后改动的时间：模板或回答格式改了，开着的页面就刷新
