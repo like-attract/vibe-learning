@@ -191,6 +191,23 @@ button.trail-i:hover { color: var(--accent); }
 .starters { display: flex; flex-direction: column; gap: 8px; }
 .fq { text-align: left; border: 1px solid var(--rule); background: var(--sheet); border-radius: 8px; padding: 9px 13px; font-size: 14.5px; cursor: pointer; color: var(--ink); line-height: 1.5; }
 .fq:hover { border-color: var(--accent); color: var(--accent); }
+.starters-after { margin: 8px 0 18px; padding: 14px 16px; border: 1px dashed var(--rule); border-radius: var(--r); background: color-mix(in srgb, var(--sheet) 68%, var(--paper)); display: flex; flex-direction: column; gap: 8px; }
+.starters-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
+.starters-head b { font-weight: 600; color: var(--ink-2); }
+.fq-row { display: flex; align-items: stretch; gap: 6px; }
+.fq-row .fq { flex: 1; min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.fq-row .fq-txt { flex: 1; min-width: 0; }
+.fq.done { background: var(--paper); color: var(--ink-2); border-color: color-mix(in srgb, var(--rule) 85%, transparent); }
+.fq.done:hover { color: var(--ink); border-color: var(--ink-3); }
+.fq-tag { flex: none; font-size: 11.5px; line-height: 1.4; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--rule); color: var(--ink-3); background: var(--sheet); white-space: nowrap; margin-top: 2px; }
+.fq.done .fq-tag { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: var(--ok-soft); }
+.fq.pend .fq-tag { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
+.fq-reask { flex: none; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink-2); border-radius: 8px; padding: 0 10px; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.fq-reask:hover { border-color: var(--accent); color: var(--accent); }
+.composer-in { position: relative; }
+.starters-pill { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 30px; margin-bottom: 2px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 99px; background: var(--sheet); color: var(--ink-2); font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.starters-pill:hover, .starters-pill.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.starters-pop { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 45; max-height: min(56vh, 420px); overflow-y: auto; background: var(--sheet); border: 1px solid var(--rule); border-radius: 14px; box-shadow: var(--shadow); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .qa { margin: 0 0 36px; scroll-margin-top: 16px; }
 .q { font: 600 20px/1.45 var(--f-display); margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .a { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r); box-shadow: var(--shadow); padding: 20px 22px; display: flex; flex-direction: column; gap: 18px; }
@@ -604,7 +621,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     <div class="scroll" id="stream-scroll"><div class="grid" id="stream"></div></div>
     <form class="composer" id="ask-form">
       <div class="grid"><div class="composer-in">
+        <div class="starters-pop" id="starters-pop" hidden></div>
         <div class="ask-row">
+          <button type="button" class="starters-pill" id="btn-starters" title="查看并选择本课预设问题" aria-expanded="false" hidden><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="btn-starters-txt">预设问题</span></button>
           <label class="sr" for="ask-input">你的问题</label>
           <textarea id="ask-input" rows="1" placeholder="想到什么就问"></textarea>
           <button type="button" class="send stop" id="btn-stop" title="停止回答" aria-label="停止回答" hidden><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg></button>
@@ -1380,6 +1399,38 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
 
   // ---------- 画一页：左边问答，右边备注 ----------
+  function starterItems() {
+    const list = arr(TOPIC.starters).filter(str);
+    if (!list.length) return [];
+    const qs = pageQAs('');
+    const p = S.pending && !S.pending.t ? S.pending : null;
+    return list.map((text, i) => {
+      const norm = plain(text);
+      const pend = !!(p && plain(p.q) === norm);
+      const qa = qs.find((q) => plain(q.q) === norm) || null;
+      return { i, text, state: pend ? 'pending' : qa ? 'done' : 'todo', qa };
+    });
+  }
+  function startersListHTML(items, compact) {
+    if (!items.length) return '';
+    const left = items.filter((x) => x.state === 'todo').length;
+    const head = '<div class="starters-head"><b>本课预设问题</b><span>' + (left ? '还剩 ' + left + ' / ' + items.length + ' 条可直接点问' : '已全部问过，点击可跳转或重问') + '</span></div>';
+    const rows = items.map((it) => {
+      if (it.state === 'done') {
+        return '<div class="fq-row"><button type="button" class="fq done" data-starter-qa="' + esc(it.qa.id) + '" title="跳到这条回答"><span class="fq-txt">' + esc(it.text) + '</span><span class="fq-tag">✓ 已问</span></button><button type="button" class="fq-reask" data-starter-ask="' + it.i + '" title="重新提问这一条">再问</button></div>';
+      }
+      if (it.state === 'pending') {
+        return '<div class="fq-row"><button type="button" class="fq pend" data-starter-pending><span class="fq-txt">' + esc(it.text) + '</span><span class="fq-tag">思考中</span></button></div>';
+      }
+      return '<div class="fq-row"><button type="button" class="fq" data-starter="' + it.i + '"><span class="fq-txt">' + esc(it.text) + '</span>' + (compact ? '<span class="fq-tag">提问</span>' : '') + '</button></div>';
+    }).join('');
+    return head + '<div class="starters">' + rows + '</div>';
+  }
+  function closeStartersPop() {
+    const pop = $('starters-pop'), btn = $('btn-starters');
+    if (pop) pop.hidden = true;
+    if (btn) { btn.classList.remove('on'); btn.setAttribute('aria-expanded', 'false'); }
+  }
   function emptyHTML() {
     const starters = arr(TOPIC.starters).filter(str);
     return '<section class="empty"><h1>' + esc(TOPIC.title) + '</h1>' + (TOPIC.scope ? '<p class="lead">' + esc(TOPIC.scope) + '</p>' : '') +
@@ -1544,6 +1595,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const qs = pageQAs(t);
     let main = t === RT ? retellsHTML() : (t ? headHTML(t) : '') + streamHTML(t, qs);
     if (!main) main = emptyHTML();
+    else if (!t && !window.__VL_SHARE) {
+      const stItems = starterItems();
+      if (stItems.length) main += '<section class="starters-after" aria-label="本课预设问题">' + startersListHTML(stItems, true) + '</section>';
+    }
     const notes = qs.flatMap((q) => notesOn(q.id));
     const trail = t ? trailHTML() : '';
     const oldToc = document.querySelector('#stream .toc');
@@ -2006,6 +2061,19 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     $('btn-send').hidden = busy;
     $('btn-stop').hidden = !busy;
     $('ask-input').disabled = off;
+    const stItems = !S.page && (pageQAs('').length || (S.pending && !S.pending.t)) ? starterItems() : [];
+    const stBtn = $('btn-starters'), stPop = $('starters-pop');
+    if (stBtn && stPop) {
+      if (stItems.length) {
+        const left = stItems.filter((x) => x.state === 'todo').length;
+        stBtn.hidden = false;
+        $('btn-starters-txt').textContent = left ? '预设 ' + left + '/' + stItems.length : '预设 ✓';
+        if (!stPop.hidden) stPop.innerHTML = startersListHTML(stItems, true);
+      } else {
+        stBtn.hidden = true;
+        closeStartersPop();
+      }
+    }
     const stEl = $('ask-status');
     if (S.sample === undefined) {
       stEl.textContent = '正在连接本机服务…';
@@ -2412,8 +2480,39 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (gq) { const src = qaById(gq.dataset.goqa); if (src) navigate(pageOf(src), { qa: src.id }); return; }
     const go = x.closest('[data-go]');
     if (go) { closeMap(); navigate(go.dataset.go, { qa: go.dataset.qa, mark: go.dataset.mark != null ? +go.dataset.mark : null, in: go.dataset.in }); return; }
-    const s = x.closest('[data-starter]');
-    if (s) { ask(arr(TOPIC.starters)[+s.dataset.starter]); return; }
+    const stBtn = x.closest('#btn-starters');
+    if (stBtn) {
+      const pop = $('starters-pop');
+      if (pop.hidden) {
+        pop.innerHTML = startersListHTML(starterItems(), true);
+        pop.hidden = false;
+        stBtn.classList.add('on');
+        stBtn.setAttribute('aria-expanded', 'true');
+      } else closeStartersPop();
+      return;
+    }
+    const s = x.closest('[data-starter], [data-starter-ask]');
+    if (s) {
+      const idx = +(s.dataset.starter != null ? s.dataset.starter : s.dataset.starterAsk);
+      closeStartersPop();
+      ask(arr(TOPIC.starters)[idx], { t: '' });
+      return;
+    }
+    const sqa = x.closest('[data-starter-qa]');
+    if (sqa) {
+      closeStartersPop();
+      const el = $('qa-' + sqa.dataset.starterQa);
+      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); const a = el.querySelector('.a'); if (a) { a.classList.remove('flash'); void a.offsetWidth; a.classList.add('flash'); } }
+      return;
+    }
+    const spend = x.closest('[data-starter-pending]');
+    if (spend) {
+      closeStartersPop();
+      const el = $('pending');
+      if (el) el.closest('.qa').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (!x.closest('#starters-pop')) closeStartersPop();
     const f = x.closest('[data-file]');
     if (f) { openFile(f.dataset.file); return; }
     const back = x.closest('[data-back]');
@@ -2481,7 +2580,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   $('map-close').addEventListener('click', closeMap);
   $('modal-close').addEventListener('click', () => { $('modal').hidden = true; });
   $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) $('modal').hidden = true; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('modal').hidden = true; hideBar(); closeColorPop(); closeMap(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('modal').hidden = true; hideBar(); closeColorPop(); closeStartersPop(); closeMap(); } });
 
   // ---------- 启动 ----------
   S.page = pageFromHash();
@@ -2494,7 +2593,12 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   if (here().y != null) scrollMemo[S.page] = here().y;
   renderComposer();
   if (window.__VL_DATA) S.qas = arr(window.__VL_DATA.qa).slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  show({});
+  if (window.__VL_DATA || window.__VL_SHARE || !/^https?:$/.test(location.protocol)) {
+    show({});
+  } else {
+    $('stream').innerHTML = '<div class="main" id="main"><p class="hint" style="padding:24px 0">正在载入…</p></div><aside class="rail" id="rail"></aside>';
+    renderCrumbs();
+  }
   renderComposer();
 
   connectLocal().then((svc) => {
@@ -2516,6 +2620,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
           renderStream();
         }
       });
+    } else if (!window.__VL_DATA && /^https?:$/.test(location.protocol)) {
+      show({});
     }
     renderComposer();
   });
